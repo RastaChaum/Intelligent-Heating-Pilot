@@ -189,6 +189,33 @@ class DirectPreheatActuator(IPreheatActuator):
             await self._release(record)
             return PreheatRecovery(RecoveryOutcome.RELEASED)
 
+    async def reapply_resumed(self, timeslot: ScheduledTimeslot) -> ActuationResult:
+        """Apply the slot's action again when the climate went back to the state before it.
+
+        Args:
+            timeslot: The slot of the resumed preheat.
+
+        Returns:
+            As ``start`` when the action is applied again; ``SKIPPED`` when the slot has no
+            record, was taken over, is reached, or the climate holds anything else than its
+            earlier state; ``UNSUPPORTED`` for a slot with no action.
+        """
+        if timeslot.action is None:
+            return ActuationResult.UNSUPPORTED
+        async with self._lock:
+            record = await self._store.load()
+            if (
+                record is None
+                or record.timeslot_id != timeslot.timeslot_id
+                or record.claimed
+                or record.slot_time <= self._now()
+                or not self._policy.is_back_to_previous(
+                    record, self._reader.read_climate_snapshot()
+                )
+            ):
+                return ActuationResult.SKIPPED
+            return await self._start_locked(timeslot, timeslot.action)
+
     async def begin_hold(
         self, timeslot: ScheduledTimeslot, hold_until: datetime, handoff: bool
     ) -> None:

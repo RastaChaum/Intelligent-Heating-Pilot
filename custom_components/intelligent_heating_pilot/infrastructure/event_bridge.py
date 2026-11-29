@@ -57,6 +57,20 @@ _LHS_TOLERANCE = 0.05
 _CONFIDENCE_TOLERANCE = 0.01
 
 
+# What a user or a scheduler sets on a thermostat: its HVAC mode is the state itself
+_SETTING_ATTRIBUTES = ("preset_mode", "temperature")
+
+
+def _setting_changed(old_state: State, new_state: State) -> bool:
+    """Tell whether the thermostat's HVAC mode, preset or target changed."""
+    if old_state.state != new_state.state:
+        return True
+    return any(
+        old_state.attributes.get(key) != new_state.attributes.get(key)
+        for key in _SETTING_ATTRIBUTES
+    )
+
+
 class HAEventBridge:
     """Bridges Home Assistant events to application service.
 
@@ -415,6 +429,14 @@ class HAEventBridge:
         # Check if we should ignore (self-induced change)
         if self._ignore_vtherm_until and dt_util.now() < self._ignore_vtherm_until:
             _LOGGER.debug("Ignoring self-induced VTherm change")
+            return
+
+        if _setting_changed(old_state, new_state):
+            if new_state.context.user_id is not None:
+                self._orchestrator.climate_changed_by_user()
+            # A scheduler may have set the thermostat back while a preheat runs (#155)
+            _LOGGER.debug("Thermostat setting changed, triggering update")
+            self._request_recalculate()
             return
 
         # Same room temperature as the anticipation reads: a raw reading toggling

@@ -63,6 +63,23 @@ class IPreheatActuator(ABC):
         """
 
     @abstractmethod
+    async def reapply_resumed(self, timeslot: ScheduledTimeslot) -> ActuationResult:
+        """Put a preheat resumed after a restart back, when the climate went back to its earlier state.
+
+        While Home Assistant starts, a scheduler can set the thermostat back to its current
+        slot after the preheat was resumed. Only that is undone: a climate that holds anything
+        else than the state recorded before the preheat is left alone.
+
+        Args:
+            timeslot: The slot of the resumed preheat.
+
+        Returns:
+            ``APPLIED`` when the action was applied again and taken, ``NOT_APPLIED`` when the
+            climate did not take it, ``SKIPPED`` when there was nothing to put back,
+            ``UNSUPPORTED`` when this actuator keeps no record.
+        """
+
+    @abstractmethod
     async def begin_hold(
         self, timeslot: ScheduledTimeslot, hold_until: datetime, handoff: bool
     ) -> None:

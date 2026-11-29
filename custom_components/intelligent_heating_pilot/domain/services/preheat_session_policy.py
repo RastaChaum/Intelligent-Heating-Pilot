@@ -135,6 +135,33 @@ class PreheatSessionPolicy:
             return RestoreDecision.LEAVE
         return RestoreDecision.RESTORE
 
+    def is_back_to_previous(self, record: PreheatRecord, snapshot: ClimateSnapshot | None) -> bool:
+        """Tell whether the climate is back to the state recorded before the preheat.
+
+        That is what a scheduler setting the thermostat back to its current slot does; a change
+        made for another reason (an override, a different preset) leaves it elsewhere. The
+        setting compared is the one a restore would write: the preset when there was one, else
+        the temperature.
+
+        Args:
+            record: The record of the preheat.
+            snapshot: Current requested state, or None when the climate is unavailable.
+
+        Returns:
+            True when the climate holds the earlier preset, or the earlier temperature of a
+            climate that had no preset; False when it is unavailable or holds anything else.
+        """
+        if snapshot is None:
+            return False
+        fields = self.restore_fields(record)
+        if fields.preset is not None:
+            return snapshot.matches(SlotAction(preset=fields.preset))
+        if fields.temperature is None:
+            return False
+        return not is_real_preset(snapshot.preset) and snapshot.matches(
+            SlotAction(temperature=fields.temperature)
+        )
+
     @staticmethod
     def _is_off(snapshot: ClimateSnapshot) -> bool:
         """A climate switched off is somebody's choice: nothing is written to it."""
