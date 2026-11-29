@@ -117,9 +117,8 @@ class HeatingCycleLifecycleManager:
         # launch for ranges already claimed is skipped: after a learning reset, the
         # deferred startup extraction would otherwise cancel and redo the reset's one.
         self._active_ranges: list[tuple[date, date]] = []
-        # Held while relearning from stored cycles and while a reset clears them,
-        # so neither interleaves with the other. Owned here rather than by
-        # HeatingApplication because this manager outlives a config entry reload.
+        # Held while relearning from stored cycles, while a reset clears them and while
+        # the device unloads, so none of them interleaves with another.
         self._relearn_lock = asyncio.Lock()
 
     async def refresh_heating_cycle_cache(self) -> None:
@@ -426,15 +425,19 @@ class HeatingCycleLifecycleManager:
         - **Timers**: Cancelled to stop periodic refresh
 
         Use Case:
-        Called when the IHP device is being shut down or removed.
+        Called when the IHP device is unloaded, removed or reloaded.
         Does NOT clear learned data, only stops active timers.
+
+        A relearning in progress is waited for: a reload builds a new manager on new
+        storages, and this one must not write once the reloaded device reads them (#320).
 
         Returns:
             None.
         """
         _LOGGER.debug("Entering HeatingCycleLifecycleManager.cancel")
 
-        await self.cancel_extraction()
+        async with self.pause_learning():
+            pass
 
         # Cancel timer if scheduled
         if self._timer_cancel_func is not None:

@@ -33,31 +33,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class HeatingCycleLifecycleManagerFactory:
-    """Factory for creating HeatingCycleLifecycleManager with singleton pattern.
+    """Build a HeatingCycleLifecycleManager wired to the adapters of one device load.
 
-    Singleton Pattern:
-    - **One instance per device_id**: Each IHP device gets its own manager instance
-    - **Shared across requests**: Multiple calls with same device_id return same instance
-    - **Thread-safe**: Factory maintains internal registry to track instances
-
-    Dependency Wiring:
-    - Injects all required dependencies (heating_cycle_service, adapters, caches)
-    - Optionally injects LhsLifecycleManager for cascade updates
-    - Ensures DDD compliance (domain services, infrastructure adapters)
-
-    Usage:
-    ```python
-    # First call creates instance
-    manager1 = factory.create(hass, device_config, ...)
-
-    # Second call with same device_id returns same instance
-    manager2 = factory.create(hass, device_config, ...)
-    assert manager1 is manager2  # True
-    ```
+    Every load of a device gets a new manager: one kept across a reload went on calling
+    back the unloaded application and writing through its storages, so the learning
+    sensors stayed stale until Home Assistant restarted (#320).
     """
-
-    # Class-level registry: device_id -> HeatingCycleLifecycleManager instance
-    _instances: dict[str, HeatingCycleLifecycleManager] = {}
 
     @classmethod
     def create(
@@ -72,12 +53,7 @@ class HeatingCycleLifecycleManagerFactory:
         dead_time_updated_callback: Callable[[float], None] | None = None,
         on_extraction_complete_callback: Callable[[], None] | None = None,
     ) -> HeatingCycleLifecycleManager:
-        """Create or return existing HeatingCycleLifecycleManager for device_id.
-
-        Singleton Behavior:
-        - If instance exists for device_config.device_id, returns existing instance
-        - If no instance exists, creates new one and stores in registry
-        - Registry is class-level, shared across all factory instances
+        """Create the HeatingCycleLifecycleManager of one device load.
 
         Dependency Injection:
         - heating_cycle_service: Domain service for extracting cycles from historical data
@@ -88,7 +64,7 @@ class HeatingCycleLifecycleManagerFactory:
 
         Args:
             hass: Home Assistant instance (used for historical data adapters).
-            device_config: Device configuration (contains device_id for singleton key).
+            device_config: Device configuration of this load.
             heating_cycle_service: Service for extracting heating cycles.
             cycle_cache: Optional persistent cache for incremental cycle storage.
             timer_scheduler: Optional scheduler for periodic 24h refresh.
@@ -98,19 +74,11 @@ class HeatingCycleLifecycleManagerFactory:
             on_extraction_complete_callback: Optional callback fired after cycle extraction completes.
 
         Returns:
-            Singleton HeatingCycleLifecycleManager instance for the device_id.
+            A new HeatingCycleLifecycleManager for this load of the device.
         """
-        device_id = device_config.device_id
-
-        # Check if instance already exists
-        if device_id in cls._instances:
-            _LOGGER.debug(
-                "Returning existing HeatingCycleLifecycleManager for device_id=%s", device_id
-            )
-            return cls._instances[device_id]
-
-        # Create new instance
-        _LOGGER.debug("Creating new HeatingCycleLifecycleManager for device_id=%s", device_id)
+        _LOGGER.debug(
+            "Creating HeatingCycleLifecycleManager for device_id=%s", device_config.device_id
+        )
 
         # Wire historical data adapters from hass infrastructure
         # Dynamically detect entity type (VTherm vs generic climate) for diagnostics
@@ -161,10 +129,6 @@ class HeatingCycleLifecycleManagerFactory:
             on_extraction_complete_callback=on_extraction_complete_callback,
         )
 
-        # Store in registry
-        cls._instances[device_id] = manager
-        _LOGGER.debug("Registered HeatingCycleLifecycleManager for device_id=%s", device_id)
-
         return manager
 
     @classmethod
@@ -196,14 +160,3 @@ class HeatingCycleLifecycleManagerFactory:
                 str(e),
             )
             return "Unknown"
-
-    @classmethod
-    def reset_instances(cls) -> None:
-        """Clear singleton registry (for testing only).
-
-        Use Case:
-        Called in test teardown to ensure clean state between tests.
-        Should NOT be used in production code.
-        """
-        cls._instances = {}
-        _LOGGER.debug("Reset HeatingCycleLifecycleManager singleton registry")
