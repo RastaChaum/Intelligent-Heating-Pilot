@@ -9,7 +9,11 @@ import logging
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from ...domain.constants import ACTION_EFFECT_TIMEOUT_SECONDS, TARGET_TEMP_MATCH_TOLERANCE_C
+from ...domain.constants import (
+    ACTION_EFFECT_TIMEOUT_SECONDS,
+    RESUMED_PREHEAT_GUARD_SECONDS,
+    TARGET_TEMP_MATCH_TOLERANCE_C,
+)
 from ...domain.value_objects import (
     ActuationResult,
     CancelReason,
@@ -46,6 +50,7 @@ class ControlPreheatingUseCase:
         preheat_actuator: IPreheatActuator,
         climate_data_reader: IClimateDataReader | None = None,
         action_effect_timeout_seconds: float = ACTION_EFFECT_TIMEOUT_SECONDS,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         """Initialize the use case.
 
@@ -58,11 +63,17 @@ class ControlPreheatingUseCase:
             action_effect_timeout_seconds: Longest wait for the VTherm to
                 apply a triggered action before reporting the scheduler
                 blocked (#256).
+            clock: Monotonic time in seconds, for the guard of a resumed preheat.
         """
         _LOGGER.debug("Initializing ControlPreheatingUseCase")
         self._preheat_actuator = preheat_actuator
         self._climate_data_reader = climate_data_reader
         self._action_effect_timeout_seconds = action_effect_timeout_seconds
+        self._clock = clock
+        # The slot of a preheat resumed after a restart, and until when it is put back if the
+        # climate loses it
+        self._resumed_slot_id: str | None = None
+        self._resume_guard_until: float | None = None
         self._is_preheating_active = False
         self._preheating_target_time: datetime | None = None
         self._active_scheduler_entity: str | None = None
@@ -215,6 +226,8 @@ class ControlPreheatingUseCase:
             self._preheating_target_time = recovery.timeslot.target_time
             self._active_scheduler_entity = recovery.timeslot.scheduler_entity
             self._active_timeslot = recovery.timeslot
+            self._resumed_slot_id = recovery.timeslot.timeslot_id
+            self._resume_guard_until = self._clock() + RESUMED_PREHEAT_GUARD_SECONDS
         elif (
             recovery.outcome is RecoveryOutcome.HOLDING
             and recovery.timeslot is not None
@@ -224,6 +237,50 @@ class ControlPreheatingUseCase:
             _LOGGER.info("Resuming the hold of %s", recovery.timeslot.timeslot_id)
             await self._on_hold_recovered(recovery.timeslot, recovery.hold_until)
         return recovery.outcome
+
+    async def keep_resumed_preheat(self) -> None:
+        """Put a preheat resumed after a restart back on the climate if something undid it.
+
+        While Home Assistant starts, a scheduler can set the thermostat back to its current slot
+        after IHP resumed the preheat (ha-chauffage does once the thermostat is ready, #155), and
+        nothing else would tell IHP. For a short while after the recovery, the slot's action is
+        applied again when the climate is back to the state recorded before the preheat; any
+        other state (an override, the climate turned off) is left alone.
+        """
+        if self._resume_guard_until is None:
+            return
+        timeslot = self._active_timeslot
+        if (
+            self._clock() >= self._resume_guard_until
+            or not self._is_preheating_active
+            or timeslot is None
+            or timeslot.timeslot_id != self._resumed_slot_id
+        ):
+            self.release_resumed_preheat(by_user=False)
+            return
+        result = await self._preheat_actuator.reapply_resumed(timeslot)
+        if result in (ActuationResult.APPLIED, ActuationResult.NOT_APPLIED):
+            _LOGGER.info(
+                "The thermostat was set back to its earlier state after the restart: "
+                "preheat of %s applied again (%s)",
+                timeslot.timeslot_id,
+                result.value,
+            )
+
+    def release_resumed_preheat(self, by_user: bool = True) -> None:
+        """Stop putting a resumed preheat back.
+
+        Called when a user changed the thermostat: the change is theirs, and whether it is undone
+        later is the usual rule of a cancelled preheat, which never writes over somebody else's
+        change. Also called once the guard is over or the preheat is no longer the resumed one.
+
+        Args:
+            by_user: True when a user's change ends the guard, which is worth one INFO line.
+        """
+        if by_user and self._resume_guard_until is not None:
+            _LOGGER.info("The thermostat was changed by a user: the resumed preheat is left alone")
+        self._resumed_slot_id = None
+        self._resume_guard_until = None
 
     async def start_preheating(
         self,

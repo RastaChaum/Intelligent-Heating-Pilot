@@ -64,6 +64,11 @@ TARGET_TEMP_MATCH_TOLERANCE_C = 0.05
 # returns from run_action before the climate entity has changed (8 ms later in the #256
 # logs); past this delay with no matching target, the scheduler is reported blocked.
 ACTION_EFFECT_TIMEOUT_SECONDS = 10.0
+# After a restart, a scheduler can set the thermostat back to its current slot once Home
+# Assistant has started or once the thermostat is ready, which can come after IHP resumed its
+# preheat (#155: ha-chauffage, 37 s later). For this long after a resumed preheat, IHP puts its
+# value back when something other than a user changed it.
+RESUMED_PREHEAT_GUARD_SECONDS = 10 * 60
 # HACS Scheduler's run_action looks for the timeslot at the given time on the day it is
 # called. A preheat starting the day before its slot therefore does nothing on a schedule
 # that does not run today (#250): the same scheduler is retried this long after the

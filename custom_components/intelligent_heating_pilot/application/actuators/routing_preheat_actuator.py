@@ -82,6 +82,20 @@ class RoutingPreheatActuator(IPreheatActuator):
             return ActuationResult.UNSUPPORTED
         return await actuator.hand_over(timeslot)
 
+    async def reapply_resumed(self, timeslot: ScheduledTimeslot) -> ActuationResult:
+        """Put a resumed preheat back with the actuator of the slot's scheduler kind.
+
+        Args:
+            timeslot: The slot of the resumed preheat.
+
+        Returns:
+            The actuator's result, or ``UNSUPPORTED`` when the kind has none.
+        """
+        actuator = self._actuator_for(timeslot)
+        if actuator is None:
+            return ActuationResult.UNSUPPORTED
+        return await actuator.reapply_resumed(timeslot)
+
     async def begin_hold(
         self, timeslot: ScheduledTimeslot, hold_until: datetime, handoff: bool
     ) -> None:
