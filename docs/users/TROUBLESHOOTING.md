@@ -346,6 +346,7 @@ If you find the same start, the calculation is right and the learned values are 
    - Are radiators blocked or cold?
    - Is thermostat sensor reading correctly?
    - Try manual heating to verify it works
+   - Does the room reach its target at all once the slot has started? If it stays below it for hours, the thermostat's regulation sends too little power, and IHP cannot learn from those cycles: see [Learned values stopped changing](#learned-values-stopped-changing), cause 2
 
 2. **Check the limits:**
    - IHP never starts more than 6 hours before a slot
@@ -497,6 +498,8 @@ Prediction Confidence is not a sign of learning: it only depends on the slope us
 2. **Verify heating cycles:**
    - Cycles disturbed by load shedding or safety mode are not learned
    - Cycles longer than **Maximum Cycle Duration** are not learned
+   - Cycles in which the room barely warms are not learned
+   - See [Learned values stopped changing](#learned-values-stopped-changing) for how to check each cause
    - Enable debug logging and look for heating cycle extraction messages
 
 3. **Check thermostat settings:**
@@ -511,6 +514,52 @@ Prediction Confidence is not a sign of learning: it only depends on the slope us
        custom_components.intelligent_heating_pilot: debug
    ```
    Share output if still failing
+
+### Learned values stopped changing
+
+**Symptoms:**
+- The learned heating slope and dead time have values, but they have not changed for days
+- Other rooms keep updating
+- The room heats every day, yet the anticipation does not improve
+
+**First, how often the values change:** IHP reads the new heating cycles from the recorder history once a day, 24 hours after Home Assistant started, and at each start. A value that changes at most once a day is normal. Values that stay identical for several days although the room heats every day mean that IHP keeps none of its cycles. The causes below are the usual ones, most frequent first.
+
+**Cause 1: the preheats last longer than Maximum Cycle Duration**
+
+A cycle longer than **Maximum Cycle Duration** is not learned at all. The setting is in **Cycle detection**, on the device or in the **Central configuration** if the device inherits it.
+
+- **How to check:** look at the thermostat history on a typical morning. Measure the time from the moment the target rises to the moment the room reaches it, or to the end of the slot if it never does. If that is longer than the setting, none of these preheats is learned.
+- **Solution:** raise **Maximum Cycle Duration** above your longest preheats (up to 360 minutes). A low value suits a powerful heating system only if every preheat stays shorter than it.
+
+**Cause 2: the room barely warms during a preheat**
+
+IHP measures the slope after the dead time, which ends once the room has gained 0.2 °C. A room that gains only 0.2 to 0.3 °C during a whole preheat leaves nothing to measure after its dead time, so the cycle is not learned. This happens when the thermostat sends too little power to the heater, much more often than with a heater too small for the room.
+
+- **How to check:**
+  - In the thermostat history, the room stays well below its target in comfort mode, for example at 19 °C for a target of 20 °C, for hours.
+  - The thermostat's `on_percent` attribute stays low (below 30-40 %) while the room is 1 °C or more below its target. A direct electric heater that is 1 °C short should run close to full power.
+- **With a Versatile Thermostat using TPI:** this is almost always TPI coefficients that are too low. The power sent is `coef_int × (target − room) + coef_ext × (target − outside)`.
+  - The coefficients in use are in the `vtherm_over_switch` attribute, as `tpi_coef_int` and `tpi_coef_ext`.
+  - With `coef_int` at 0.06, a room 1 °C short only gets 6 % more power. Electric heaters usually work well around `coef_int` 0.6 and `coef_ext` 0.01 to 0.02.
+  - With **auto-TPI** enabled, VTherm learns these coefficients itself, from the heating capacity it measures. Look at `specific_states.auto_tpi_learning`:
+    - `max_capacity_heat` is the warming rate VTherm expects at full power, in °C/h. A few tenths of a degree per hour is not plausible for an electric heater sized for its room.
+    - `capacity_heat_learn_count` is how many measurements that estimate relies on. A capacity learned from very few measurements can be far off, for example when the heater was cut by load shedding while VTherm was measuring it.
+- **Solution:** fix the regulation in the thermostat, not in IHP.
+  - Set sensible coefficients with the `versatile_thermostat.set_tpi_parameters` action.
+  - With auto-TPI, first turn it off with `versatile_thermostat.set_auto_tpi_mode` (`auto_tpi_mode: false`), otherwise it writes its own coefficients back.
+  - A room with similar heaters whose regulation works well is a good starting point.
+  - Once the room reaches its target, IHP learns from the next preheats. Call `intelligent_heating_pilot.reset_learning` if the slope learned before the fix is far off.
+
+**Cause 3: load shedding during the preheats**
+
+A cycle during which the thermostat was shedding load (`power` preset) for longer than the **Safety Shutoff Grace Period** is not learned. A shorter interruption is bridged within the cycle.
+
+- **How to check:** look for the `power` preset in the thermostat history during the preheats.
+- **Solution:** if load shedding happens every morning, raise the maximum power of your load shedding if your contract allows it, or stagger the slots of the rooms so that they do not all preheat at once. Raising the grace period only helps for short interruptions: a cycle with long load shedding does not show how fast the room really warms.
+
+**Cause 4: the device was reloaded (before version 0.8.1)**
+
+Before 0.8.1, after a device was reloaded (**Apply** in its options, or a change in the central configuration), its learning sensors stopped changing until Home Assistant restarted. Update IHP, or restart Home Assistant after a reload.
 
 ---
 
