@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A preheat in progress keeps going after a Home Assistant restart** (#155) – When Home Assistant starts, a scheduler can set the thermostat back to its current slot after IHP has picked up its preheat: ha-chauffage does once the thermostat is ready. IHP reported the preheat as resumed but left the thermostat on the earlier slot, so the room was late. For 10 minutes after it picks up a preheat, IHP now applies it again when the thermostat goes back to the state it had before the preheat. A change made by a user from Home Assistant, or to any other preset or temperature, is still left alone.
+- **Learning sensors keep updating after a device reload** (#320) – After a device was reloaded (by "Apply" in its options, or for every device when a central setting changed), the learned slope and dead time sensors stopped changing until Home Assistant restarted. The learning itself went on, but reached the unloaded device instead of the reloaded one. Learning settings changed in the options also only applied at the next restart. Each reload now starts its learning afresh, and the sensors follow the daily refresh again.
 - **Clearer help when heating starts too early** – The troubleshooting guide shows how to check the start against the learned slope and dead time, and what to do when they are off.
 
 ## [0.8.0] - 2026-11-22

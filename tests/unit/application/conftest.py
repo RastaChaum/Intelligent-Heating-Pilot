@@ -475,32 +475,3 @@ def mock_lhs_storage_with_dead_time() -> Mock:
     storage.get_cached_contextual_lhs = AsyncMock(return_value=None)
     storage.set_cached_contextual_lhs = AsyncMock()
     return storage
-
-
-# ===== Factory Reset Utilities =====
-
-
-@pytest.fixture(autouse=True)
-def reset_lifecycle_manager_factories():
-    """Auto-reset lifecycle manager factories before each test.
-
-    Ensures each test starts with clean singleton registries.
-    This fixture runs automatically (autouse=True) for all tests.
-    """
-    # Import factories inside fixture to avoid circular imports
-    from custom_components.intelligent_heating_pilot.application.heating_cycle_lifecycle_manager_factory import (
-        HeatingCycleLifecycleManagerFactory,
-    )
-    from custom_components.intelligent_heating_pilot.application.lhs_lifecycle_manager_factory import (
-        LhsLifecycleManagerFactory,
-    )
-
-    # Reset registries before test
-    HeatingCycleLifecycleManagerFactory._instances.clear()
-    LhsLifecycleManagerFactory._instances.clear()
-
-    yield
-
-    # Reset registries after test
-    HeatingCycleLifecycleManagerFactory._instances.clear()
-    LhsLifecycleManagerFactory._instances.clear()

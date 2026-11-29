@@ -210,6 +210,37 @@ class TestRelearningAfterPruneDoesNotOutliveReset:
         assert events == ["cleared", "pruned"]
 
     @pytest.mark.asyncio
+    async def test_unloading_waits_for_relearning_in_progress(
+        self, manager: HeatingCycleLifecycleManager
+    ) -> None:
+        """An unloaded device stops writing before its reload starts reading (#320)."""
+        events: list[str] = []
+        cascade_started = asyncio.Event()
+        release_cascade = asyncio.Event()
+
+        async def slow_cascade(_cycles: list) -> None:
+            cascade_started.set()
+            await release_cascade.wait()
+            events.append("relearned")
+
+        async def unload() -> None:
+            await manager.cancel()
+            events.append("unloaded")
+
+        manager._trigger_lhs_cascade = slow_cascade
+
+        refresh = asyncio.create_task(manager.refresh_heating_cycle_cache())
+        await cascade_started.wait()
+        unload_task = asyncio.create_task(unload())
+        await asyncio.sleep(0)
+        assert events == []
+
+        release_cascade.set()
+        await asyncio.gather(refresh, unload_task)
+
+        assert events == ["relearned", "unloaded"]
+
+    @pytest.mark.asyncio
     async def test_pause_stops_running_extraction(
         self, manager: HeatingCycleLifecycleManager
     ) -> None:
