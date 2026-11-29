@@ -75,6 +75,18 @@ def home_assistant_restarts(context: dict) -> None:
     context["stack"].restart()
 
 
+@when(parsers.parse('the scheduler sets the thermostat back to "{preset}"'))
+def scheduler_sets_back(context: dict, preset: str) -> None:
+    """A change without a user: what a scheduler does when it realigns the thermostat."""
+    context["climate"].snapshot = replace(context["climate"].snapshot, preset=preset)
+
+
+@when(parsers.parse('a user selects the "{preset}" preset'))
+def a_user_selects_preset(context: dict, preset: str) -> None:
+    context["climate"].snapshot = replace(context["climate"].snapshot, preset=preset)
+    context["stack"].orchestrator.climate_changed_by_user()
+
+
 @when("the start time of the block is reached")
 def start_time_reached(context: dict) -> None:
     context["stack"].now = SLOT_START

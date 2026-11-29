@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -384,6 +385,93 @@ class TestRecover:
 
         assert first.outcome is second.outcome is RecoveryOutcome.RESUMED
         assert h.store.saves == 0
+
+
+class TestReapplyResumed:
+    """After a restart, a thermostat set back to its earlier state gets the preheat again (#155)."""
+
+    async def _resumed(self, h: Harness, **kwargs):
+        slot = make_timeslot(**kwargs)
+        await h.actuator.start(slot)
+        h.commander.applied.clear()
+        return slot
+
+    @pytest.mark.asyncio
+    async def test_a_climate_set_back_to_its_earlier_state_gets_the_action_again(
+        self, h: Harness
+    ) -> None:
+        slot = await self._resumed(h)
+        h.climate.snapshot = make_snapshot()  # eco again, as before the preheat
+
+        result = await h.actuator.reapply_resumed(slot)
+
+        assert result is ActuationResult.APPLIED
+        assert h.commander.applied == [SlotAction(preset="comfort")]
+        assert h.store.saves == 1  # the earlier state stays the one recorded first
+
+    @pytest.mark.asyncio
+    async def test_a_climate_that_still_holds_the_action_gets_nothing(self, h: Harness) -> None:
+        slot = await self._resumed(h)
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.SKIPPED
+        assert h.commander.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_climate_set_to_anything_else_is_left_alone(self, h: Harness) -> None:
+        slot = await self._resumed(h)
+        h.climate.snapshot = make_snapshot(preset="boost")
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.SKIPPED
+        assert h.commander.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_climate_turned_off_is_left_alone(self, h: Harness) -> None:
+        slot = await self._resumed(h)
+        h.climate.snapshot = make_snapshot(hvac_mode="off")
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.SKIPPED
+        assert h.commander.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_slot_taken_over_is_left_alone(self, h: Harness) -> None:
+        slot = await self._resumed(h)
+        assert h.store.record is not None
+        h.store.record = replace(h.store.record, claimed=True)
+        h.climate.snapshot = make_snapshot()
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.SKIPPED
+        assert h.commander.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_reached_slot_is_left_alone(self, h: Harness) -> None:
+        slot = await self._resumed(h)
+        h.climate.snapshot = make_snapshot()
+        h.now = SLOT_TIME
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.SKIPPED
+
+    @pytest.mark.asyncio
+    async def test_a_slot_without_a_record_is_left_alone(self, h: Harness) -> None:
+        assert await h.actuator.reapply_resumed(make_timeslot()) is ActuationResult.SKIPPED
+        assert h.commander.applied == []
+
+    @pytest.mark.asyncio
+    async def test_a_record_for_another_slot_is_left_alone(self, h: Harness) -> None:
+        await self._resumed(h)
+        h.climate.snapshot = make_snapshot()
+
+        result = await h.actuator.reapply_resumed(make_timeslot(slot_id="other"))
+
+        assert result is ActuationResult.SKIPPED
+
+    @pytest.mark.asyncio
+    async def test_a_slot_without_an_action_is_unsupported(self, h: Harness) -> None:
+        slot = make_timeslot()
+        slot = type(slot)(
+            slot.target_time, slot.target_temp, slot.timeslot_id, slot.scheduler_entity
+        )
+
+        assert await h.actuator.reapply_resumed(slot) is ActuationResult.UNSUPPORTED
 
 
 class TestTakeover:
