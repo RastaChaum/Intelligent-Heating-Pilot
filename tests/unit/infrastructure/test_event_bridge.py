@@ -992,3 +992,58 @@ class TestVthermRoomTemperatureTrigger:
         old = {"current_temperature": 19.1}
         new = {"current_temperature": 19.1, "ema_temp": 19.1}
         assert self._triggers(old, new) is False
+
+
+class TestThermostatSettingTrigger:
+    """A change of the thermostat's setting triggers a recalculation (#155)."""
+
+    @staticmethod
+    def _feed(old: Mock, new: Mock) -> HAEventBridge:
+        bridge = _make_bridge()
+        bridge._orchestrator = Mock()  # climate_changed_by_user is not a coroutine
+        bridge._request_recalculate = Mock()  # type: ignore[method-assign]
+        bridge._handle_vtherm_change(_make_event("climate.vtherm", old, new))
+        return bridge
+
+    @staticmethod
+    def _state(state: str = "heat", user_id: str | None = None, **attributes) -> Mock:
+        result = _make_state(state, {"current_temperature": 19.0, **attributes})
+        result.context = Mock(user_id=user_id)
+        return result
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ({"preset_mode": "comfort"}, {"preset_mode": "eco"}),
+            ({"temperature": 21.0}, {"temperature": 18.0}),
+        ],
+    )
+    def test_a_new_preset_or_target_triggers(self, old: dict, new: dict) -> None:
+        bridge = self._feed(self._state(**old), self._state(**new))
+
+        bridge._request_recalculate.assert_called_once()
+
+    def test_a_new_hvac_mode_triggers(self) -> None:
+        bridge = self._feed(self._state("heat"), self._state("off"))
+
+        bridge._request_recalculate.assert_called_once()
+
+    def test_a_change_by_a_user_is_reported(self) -> None:
+        bridge = self._feed(
+            self._state(preset_mode="comfort"), self._state(preset_mode="eco", user_id="abc")
+        )
+
+        bridge._orchestrator.climate_changed_by_user.assert_called_once()
+
+    def test_a_change_without_a_user_is_not_reported_as_theirs(self) -> None:
+        bridge = self._feed(self._state(preset_mode="comfort"), self._state(preset_mode="eco"))
+
+        bridge._orchestrator.climate_changed_by_user.assert_not_called()
+
+    def test_an_unchanged_setting_reports_nothing(self) -> None:
+        bridge = self._feed(
+            self._state(preset_mode="eco"), self._state(preset_mode="eco", user_id="abc")
+        )
+
+        bridge._orchestrator.climate_changed_by_user.assert_not_called()
+        bridge._request_recalculate.assert_not_called()

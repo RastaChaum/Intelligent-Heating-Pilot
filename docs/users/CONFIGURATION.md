@@ -82,7 +82,7 @@ IHP recognises a Climate Scheduler switch by the integration that registered it,
 - A node that switches the thermostat **off** is ignored, whatever temperature it carries. A "no change" node cannot be told apart from another: Climate Scheduler publishes it with the temperature it keeps, so IHP anticipates that temperature.
 - A schedule that covers several thermostats gives each IHP device its own node action: only the thermostat of this device is touched.
 - A switch that is off is ignored.
-- Climate Scheduler applies a node when it starts, and again after a restart or an edit. If it undoes a preheat that way, IHP does not fight it: the slot is simply reached on time.
+- Climate Scheduler applies a node when it starts, and again after a restart or an edit. Right after a Home Assistant restart, IHP applies the preheat again if that put the thermostat back where it was before the preheat (see [What IHP Leaves Alone](#what-ihp-leaves-alone)). After an edit, IHP does not fight it: the slot is simply reached on time.
 - A schedule that does not name its thermostats is taken as this device's thermostat.
 - **Limit:** between the last node of the day and midnight, Climate Scheduler announces the first node of *today's* schedule instead of tomorrow's, which is wrong in its 5/2 and individual modes (after midnight it is right). IHP follows what the switch announces.
 
@@ -96,6 +96,7 @@ Pick the **Next change** sensor of your thermostat (it needs a version of ha-cha
 - An `unknown` or `unavailable` sensor means no slot to preheat.
 - IHP applies the change with a context that has a parent, as an automation does, so ha-chauffage creates no override. At the slot time it applies the same value, which changes nothing.
 - IHP re-reads the sensor on every change: if the slot is moved or removed, the preheat is cancelled and the thermostat is put back.
+- When Home Assistant starts, ha-chauffage sets each thermostat back to its current slot, sometimes after IHP has picked up its preheat. IHP then applies the preheat again (see [What IHP Leaves Alone](#what-ihp-leaves-alone)).
 - **Limit:** IHP sees one change ahead. If a slot is shorter than the anticipation the next one needs, that next slot is preheated late.
 
 #### Native `schedule.*` Helpers
@@ -126,6 +127,7 @@ When IHP drives your thermostat it first records its state, and it only puts tha
 - A thermostat you switch off is left off, and nothing is written to it.
 - A cancellation a few minutes before the slot restores nothing, because the scheduler is about to apply the same action.
 - After a Home Assistant restart IHP picks up the preheat in progress; if its scheduler cannot answer yet, it waits and asks again.
+- In the 10 minutes after it picked up a preheat, IHP applies it again if the thermostat goes back to the state it had before the preheat: that is a scheduler setting the thermostat back to its current slot while Home Assistant starts. A change made by a user from Home Assistant, or to any other preset or temperature, is left alone as usual.
 
 #### When IHP Applies a Temperature: the Manual Override Duration
 

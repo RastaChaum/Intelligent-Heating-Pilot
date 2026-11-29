@@ -254,7 +254,7 @@ See [Prediction Issues](#prediction-issues) below - likely a learning problem, n
 **What may be happening:**
 
 1. **Versatile Thermostat's manual override duration is set** and your slot sets a *temperature*: VTherm undoes it after that duration (see [Manual Override Duration](CONFIGURATION.md#when-ihp-applies-a-temperature-the-manual-override-duration)). Use presets in your slots, or leave the option off.
-2. **Your scheduler re-applied its current setting** after a restart or an edit. IHP does not fight it: the slot is reached on time, and the preheat is simply lost.
+2. **Your scheduler re-applied its current setting** after an edit. IHP does not fight it: the slot is reached on time, and the preheat is simply lost. Right after a Home Assistant restart, IHP applies the preheat again instead (see [What IHP Leaves Alone](CONFIGURATION.md#what-ihp-leaves-alone)).
 3. **You or an automation changed the thermostat during the preheat.** IHP never overwrites a change made by someone else, and restores nothing when the preheat is cancelled.
 4. **The thermostat is off.** IHP leaves it off and waits quietly (only visible in the debug log).
 5. **The thermostat is locked, or in a mode that ignores presets.** IHP logs once per slot that the thermostat did not take the action, then tries again at each recalculation until the slot.
@@ -300,20 +300,33 @@ See [Prediction Issues](#prediction-issues) below - likely a learning problem, n
 ### Heating triggers too early
 
 **Symptoms:**
-- IHP starts heating 2+ hours before scheduled time
-- Room reaches target well before the scheduled event
+- IHP starts heating long before the slot, sometimes 2 hours or more
+- The room reaches its target well before the slot
+
+A long anticipation is not wrong in itself: a slow room needs it. What tells you IHP starts too early is the room reaching its target well before the slot.
+
+**First, check the start against what IHP learned:**
+
+The anticipation is the dead time, plus the time to heat the difference at the learned slope, plus a 5-minute margin (see [The Calculation](HOW_IT_WORKS.md#the-calculation)); humidity and sun only adjust the heating part. Read the values on the device's sensors:
+- The slope used is the **Contextual Learned Heating Slope** when it is known for the slot's hour, else the **Global Learned Heating Slope**
+- The **Learned Dead Time** is added to every anticipation
+
+Example: from 17.9 °C to 20 °C with a slope of 1.49 °C/h and a dead time of 28 minutes, the heating part is 2.1 ÷ 1.49 × 60 = 85 minutes, so IHP starts 85 + 28 + 5 = 118 minutes before the slot.
+
+If you find the same start, the calculation is right and the learned values are what is off.
 
 **Cause:**
-- Learned slope is too low (IHP thinks heating is slower than it actually is)
+- The learned slope is too low: IHP thinks the room heats slower than it does
+- Or the learned dead time is too long: it is added in full to every preheat
 
 **Solutions:**
 
-- **Check the learned values:**
-  - Monitor the "Global Learned Heating Slope" and "Contextual Learned Heating Slope" sensors
-  - A contextual slope learned for the slot's hour is used before the global one
+- **Give it a few more cycles:** IHP keeps learning from every heating cycle, and the slope of a slot's hour is an average of the few cycles learned for that hour, so it moves as new ones come in. Look at the slope sensors again after a few days.
 
-- **Manual reset if something changed:**
-  - If you replaced radiators or changed insulation, or after upgrading from an earlier version
+- **Check the dead time:** with **Automatic Learning** off, the **Initial Dead Time** setting is used for every preheat instead of the learned one (see [Initial Dead Time](CONFIGURATION.md#initial-dead-time)).
+
+- **Reset learning if something changed in your heating:**
+  - If you replaced radiators, changed insulation or your boiler settings, or after upgrading from an earlier version
   - Call the `intelligent_heating_pilot.reset_learning` service with any sensor of the device as `entity_id`
   - IHP clears its learned values and relearns them from the recorder history
 
