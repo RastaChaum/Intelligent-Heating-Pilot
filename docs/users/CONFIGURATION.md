@@ -426,18 +426,18 @@ The same delay applies to Versatile Thermostat **load shedding** (`power` preset
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| **Preheating Revert Time Delta** | 15 min | 1–60 min | Minimum postponement required to cancel an active preheating and reschedule |
+| **Preheating Revert Time Delta** | 15 min | 1–60 min | How long heating must be able to wait before an active preheating is cancelled and rescheduled |
 
 This setting controls how IHP reacts when anticipation is recalculated while preheating is already active.
 
 **Current behavior:**
-- IHP cancels active preheating only when the newly calculated anticipated start is pushed later by at least this threshold and is still in the future; a timer then restarts preheating at the new start
-- If the new anticipated start moves earlier, IHP keeps active preheating running
-- If the postponement is below threshold, IHP keeps active preheating running
+- IHP cancels active preheating only when the newly calculated anticipated start is at least this threshold after the current time; a timer then restarts preheating at the new start
+- If the new anticipated start is closer than this threshold, or already past, IHP keeps active preheating running
+- The new start includes the full dead time, which heating pays again when it restarts. See [Active Preheating Recalculation Rule](HOW_IT_WORKS.md#active-preheating-recalculation-rule)
 
 **When to adjust:**
 - **Lower (5–10 min)**: More reactive to schedule shifts, but may increase cancel/reschedule churn
-- **Higher (20–30 min)**: More stable behavior, but less reactive to moderate postponements
+- **Higher (20–30 min)**: More stable behavior, but a room has to be further ahead before its preheat is postponed
 
 ---
 
