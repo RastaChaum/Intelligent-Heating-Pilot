@@ -37,7 +37,7 @@ The `integration` → `main` PR (`integration-pr.yml`) passes only when:
 
 The promotion workflow requires the same RC. Both use `scripts/release-gates.sh`, tested by `scripts/test-rc-check.sh`, so a merge the gate accepts can always be promoted.
 
-The same check accepts one other source branch: the `chore/changelog-vX.Y.Z` PR opened by the promotion workflow, as long as it only modifies `CHANGELOG.md`. The same branch is proposed to `integration` in a second PR, because `integration` requires the `validate-pr` check and refuses a direct push. A PR opened with `GITHUB_TOKEN` does not trigger workflows: set the optional `RELEASE_PR_TOKEN` secret (fine-grained PAT or GitHub App token with "Pull requests: write") to have the checks of both PRs run automatically, or close and reopen them.
+The same check accepts one other source branch: the `chore/changelog-vX.Y.Z` PR opened by the promotion workflow, as long as it only modifies `CHANGELOG.md`. The same branch is proposed to `integration` in a second PR, because `integration` requires the `validate-pr` check and refuses a direct push. `cleanup-branches.yml` deletes a merged branch only once no other open PR uses it, so merging the first of the two PRs does not close the other. A PR opened with `GITHUB_TOKEN` does not trigger workflows: set the optional `RELEASE_PR_TOKEN` secret (fine-grained PAT or GitHub App token with "Pull requests: write") to have the checks of both PRs run automatically, or close and reopen them.
 
 ## Helper Commands
 
