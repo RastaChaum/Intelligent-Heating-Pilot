@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A room heating faster than predicted gets its preheat postponed again** (#318) – A running preheat is postponed when its recalculated start is at least the *Preheating Revert Time Delta* after the current time. The start used to be compared with the previous recalculation. Each temperature change moves it by a few minutes only, so a running preheat was almost never postponed, however far ahead the room was. The start still includes the dead time, which heating pays again when it restarts. A room is therefore postponed only when it is ahead by more than its dead time, the margin and the threshold together, and a room with underfloor heating almost never is.
+
 ## [0.8.1] - 2026-11-30
 
 ### Added

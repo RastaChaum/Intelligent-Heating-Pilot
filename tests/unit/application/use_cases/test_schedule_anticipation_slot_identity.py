@@ -161,7 +161,6 @@ async def test_a_direct_command_without_effect_never_falls_back_and_is_tried_aga
                 target_time=slot,
                 target_temp=20.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
             for _ in range(2)
         ]
