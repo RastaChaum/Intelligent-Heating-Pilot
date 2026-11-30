@@ -83,3 +83,4 @@ jobs:
         run: |
           bash scripts/test-rc-check.sh
           bash scripts/test-changelog-check.sh
+          bash scripts/test-release-issues.sh
