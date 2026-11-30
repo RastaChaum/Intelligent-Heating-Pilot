@@ -3,7 +3,7 @@
 Tests verify complex scheduling logic including:
 - Timer scheduling for future starts
 - Immediate preheating when start is in the past
-- Revert logic when LHS improves
+- Postponing a running preheat when the room can wait before heating again
 - Scheduler disabled detection
 - IHP enabled/disabled handling
 """
@@ -196,7 +196,6 @@ class TestScheduleAnticipationActionScheduling:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
 
         # THEN: Preheating triggered (no timer scheduled)
@@ -229,7 +228,6 @@ class TestScheduleAnticipationActionScheduling:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
 
             # THEN: Nothing scheduled
@@ -264,7 +262,6 @@ class TestScheduleAnticipationActionScheduling:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
 
             # THEN: Timer scheduled
@@ -298,7 +295,6 @@ class TestScheduleAnticipationActionScheduling:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
 
             # THEN: Nothing scheduled
@@ -310,176 +306,140 @@ class TestScheduleAnticipationActionScheduling:
 
 
 class TestScheduleAnticipationActionRevertLogic:
-    """Test revert logic when anticipated time changes significantly."""
+    """A running preheat is reverted when the room can wait before heating again (#318).
+
+    The recalculated start is measured from now, not from the previous recalculation.
+    """
+
+    TOLERANCE = timedelta(minutes=15)
+
+    @staticmethod
+    async def _start_preheat(
+        use_case: ScheduleAnticipationActionUseCase,
+        control_preheating_use_case,
+        scheduler_reader,
+        target: datetime,
+    ) -> None:
+        use_case._control_preheating = control_preheating_use_case
+        use_case._anticipation_recalc_tolerance_seconds = (
+            TestScheduleAnticipationActionRevertLogic.TOLERANCE.total_seconds()
+        )
+        scheduler_reader.is_scheduler_enabled = AsyncMock(return_value=True)
+        await control_preheating_use_case.start_preheating(
+            target_time=target, target_temp=21.0, scheduler_entity_id="schedule.heating"
+        )
+        assert control_preheating_use_case.is_preheating_active()
+
+    @staticmethod
+    async def _recalculate(
+        use_case: ScheduleAnticipationActionUseCase,
+        now: datetime,
+        start: datetime,
+        target: datetime,
+    ) -> None:
+        with patch.object(dt_util, "now", return_value=now):
+            await use_case.schedule_action(
+                anticipated_start=start,
+                target_time=target,
+                target_temp=21.0,
+                scheduler_entity_id="schedule.heating",
+            )
 
     @pytest.mark.asyncio
-    async def test_significant_time_shift_reverts_and_reschedules(
+    @pytest.mark.parametrize("ahead_minutes", [15, 20, 60])
+    async def test_start_at_least_tolerance_after_now_reverts_and_reschedules(
+        self,
+        schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
+        control_preheating_use_case,
+        scheduler_reader,
+        test_now: datetime,
+        ahead_minutes: int,
+    ) -> None:
+        """A start the tolerance or more after now reverts the preheat and arms its timer."""
+        use_case = schedule_anticipation_action_use_case
+        target = test_now + timedelta(hours=2)
+        await self._start_preheat(use_case, control_preheating_use_case, scheduler_reader, target)
+        new_start = test_now + timedelta(minutes=ahead_minutes)
+
+        with patch.object(
+            control_preheating_use_case,
+            "cancel_preheating",
+            wraps=control_preheating_use_case.cancel_preheating,
+        ) as cancel:
+            await self._recalculate(use_case, test_now, new_start, target)
+
+        cancel.assert_awaited_once_with("schedule.heating", CancelReason.POSTPONED)
+        assert not control_preheating_use_case.is_preheating_active()
+        timers = use_case._timer_scheduler.active_timers()  # type: ignore[attr-defined]
+        assert [timer_time for timer_time, _ in timers] == [new_start]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ahead_minutes", [-30, 0, 5, 14])
+    async def test_start_closer_than_tolerance_keeps_preheating(
+        self,
+        schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
+        control_preheating_use_case,
+        scheduler_reader,
+        test_now: datetime,
+        ahead_minutes: int,
+    ) -> None:
+        """A start in the past, now, or less than the tolerance ahead keeps the preheat running."""
+        use_case = schedule_anticipation_action_use_case
+        target = test_now + timedelta(hours=2)
+        await self._start_preheat(use_case, control_preheating_use_case, scheduler_reader, target)
+
+        await self._recalculate(
+            use_case, test_now, test_now + timedelta(minutes=ahead_minutes), target
+        )
+
+        assert control_preheating_use_case.is_preheating_active()
+        assert use_case._timer_scheduler.active_timers() == []  # type: ignore[attr-defined]
+
+    @pytest.mark.asyncio
+    async def test_small_steps_still_revert_once_the_room_is_far_enough_ahead(
         self,
         schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
         control_preheating_use_case,
         scheduler_reader,
         test_now: datetime,
     ) -> None:
-        """Test that a significant anticipated-time shift reverts and reschedules.
+        """Each temperature change moves the start a few minutes only: they still add up (#318).
 
-        GIVEN: Preheating active with old start time, new start is later
-        WHEN: schedule_action called with a delta >= threshold
-        THEN: Preheating is reverted and new timer scheduled for new start time
+        Measured from the previous recalculation, no step reached the tolerance and a room
+        far ahead of its preheat was never postponed.
         """
-        # GIVEN: Start preheating with initial timing
-        initial_target = test_now + timedelta(hours=2)
-        with patch.object(dt_util, "now", return_value=test_now):
-            schedule_anticipation_action_use_case._control_preheating = control_preheating_use_case
-            await control_preheating_use_case.start_preheating(
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-            )
+        use_case = schedule_anticipation_action_use_case
+        target = test_now + timedelta(hours=2)
+        await self._start_preheat(use_case, control_preheating_use_case, scheduler_reader, target)
 
-            # Verify preheating is active
-            assert schedule_anticipation_action_use_case._control_preheating.is_preheating_active()
+        for step in range(1, 4):
+            now = test_now + timedelta(minutes=2 * step)
+            await self._recalculate(use_case, now, now + timedelta(minutes=4 * step), target)
+            assert control_preheating_use_case.is_preheating_active()
 
-            # Manually set previous scheduling tracking
-            schedule_anticipation_action_use_case._last_scheduled_time = test_now + timedelta(
-                hours=1
-            )
-            schedule_anticipation_action_use_case._last_scheduled_lhs = 1.0  # Old LHS
-            schedule_anticipation_action_use_case._anticipation_recalc_tolerance_seconds = 15 * 60
+        now = test_now + timedelta(minutes=8)
+        await self._recalculate(use_case, now, now + self.TOLERANCE, target)
 
-            # Mock scheduler state
-            scheduler_reader.is_scheduler_enabled = AsyncMock(return_value=True)
-
-            # WHEN: New calculation with significant time delta (20 minutes)
-            new_anticipated_start = test_now + timedelta(hours=1, minutes=20)
-            await schedule_anticipation_action_use_case.schedule_action(
-                anticipated_start=new_anticipated_start,
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-                lhs=2.0,
-            )
-
-            # THEN: Preheating reverted and new timer scheduled for new start time
-            assert (
-                not schedule_anticipation_action_use_case._control_preheating.is_preheating_active()
-            )
-            timer_scheduler = schedule_anticipation_action_use_case._timer_scheduler
-            assert len(timer_scheduler.scheduled_timers) == 1  # type: ignore
-            scheduled_time, _ = timer_scheduler.scheduled_timers[0]  # type: ignore
-            assert scheduled_time == new_anticipated_start
+        assert not control_preheating_use_case.is_preheating_active()
 
     @pytest.mark.asyncio
-    async def test_small_time_shift_keeps_active_preheating(
+    async def test_reverted_preheat_is_not_restarted_by_the_next_recalculation(
         self,
         schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
         control_preheating_use_case,
         scheduler_reader,
         test_now: datetime,
     ) -> None:
-        """Do not revert active preheating when time delta is below threshold."""
-        initial_target = test_now + timedelta(hours=2)
+        """The start that reverted the preheat stays ahead on the next recalculation (#182)."""
+        use_case = schedule_anticipation_action_use_case
+        target = test_now + timedelta(hours=2)
+        new_start = test_now + timedelta(minutes=30)
+        await self._start_preheat(use_case, control_preheating_use_case, scheduler_reader, target)
+        await self._recalculate(use_case, test_now, new_start, target)
 
-        with patch.object(dt_util, "now", return_value=test_now):
-            schedule_anticipation_action_use_case._control_preheating = control_preheating_use_case
-            await control_preheating_use_case.start_preheating(
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-            )
+        await self._recalculate(use_case, test_now + timedelta(minutes=1), new_start, target)
 
-            schedule_anticipation_action_use_case._last_scheduled_time = test_now + timedelta(
-                hours=1
-            )
-            schedule_anticipation_action_use_case._anticipation_recalc_tolerance_seconds = 15 * 60
-            scheduler_reader.is_scheduler_enabled = AsyncMock(return_value=True)
-
-            await schedule_anticipation_action_use_case.schedule_action(
-                anticipated_start=test_now + timedelta(hours=1, minutes=5),  # 5 minutes shift
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-                lhs=2.0,
-            )
-
-            assert schedule_anticipation_action_use_case._control_preheating.is_preheating_active()
-            timer_scheduler = schedule_anticipation_action_use_case._timer_scheduler
-            assert len(timer_scheduler.scheduled_timers) == 0  # type: ignore
-
-    @pytest.mark.asyncio
-    async def test_threshold_boundary_reverts_when_delta_equals_threshold(
-        self,
-        schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
-        control_preheating_use_case,
-        scheduler_reader,
-        test_now: datetime,
-    ) -> None:
-        """Revert must trigger when delta is exactly equal to the configured threshold."""
-        initial_target = test_now + timedelta(hours=2)
-
-        with patch.object(dt_util, "now", return_value=test_now):
-            schedule_anticipation_action_use_case._control_preheating = control_preheating_use_case
-            await control_preheating_use_case.start_preheating(
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-            )
-
-            schedule_anticipation_action_use_case._last_scheduled_time = test_now + timedelta(
-                hours=1
-            )
-            schedule_anticipation_action_use_case._anticipation_recalc_tolerance_seconds = 15 * 60
-            scheduler_reader.is_scheduler_enabled = AsyncMock(return_value=True)
-
-            await schedule_anticipation_action_use_case.schedule_action(
-                anticipated_start=test_now + timedelta(hours=1, minutes=15),
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-                lhs=2.0,
-            )
-
-            assert (
-                not schedule_anticipation_action_use_case._control_preheating.is_preheating_active()
-            )
-            timer_scheduler = schedule_anticipation_action_use_case._timer_scheduler
-            assert len(timer_scheduler.scheduled_timers) == 1  # type: ignore
-
-    @pytest.mark.asyncio
-    async def test_earlier_time_does_not_revert_when_preheating_is_active(
-        self,
-        schedule_anticipation_action_use_case: ScheduleAnticipationActionUseCase,
-        control_preheating_use_case,
-        scheduler_reader,
-        test_now: datetime,
-    ) -> None:
-        """Do not revert when anticipated start moves earlier while preheating is active."""
-        initial_target = test_now + timedelta(hours=2)
-
-        with patch.object(dt_util, "now", return_value=test_now):
-            schedule_anticipation_action_use_case._control_preheating = control_preheating_use_case
-            await control_preheating_use_case.start_preheating(
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-            )
-
-            schedule_anticipation_action_use_case._last_scheduled_time = test_now + timedelta(
-                hours=1
-            )
-            schedule_anticipation_action_use_case._anticipation_recalc_tolerance_seconds = 15 * 60
-            scheduler_reader.is_scheduler_enabled = AsyncMock(return_value=True)
-
-            await schedule_anticipation_action_use_case.schedule_action(
-                anticipated_start=test_now + timedelta(minutes=40),  # moved earlier by 20 minutes
-                target_time=initial_target,
-                target_temp=21.0,
-                scheduler_entity_id="schedule.heating",
-                lhs=2.0,
-            )
-
-            assert schedule_anticipation_action_use_case._control_preheating.is_preheating_active()
-            timer_scheduler = schedule_anticipation_action_use_case._timer_scheduler
-            assert len(timer_scheduler.scheduled_timers) == 0  # type: ignore
+        assert not control_preheating_use_case.is_preheating_active()
 
 
 class TestCancelPreheatingForOtherSlotStability:
@@ -722,7 +682,6 @@ class TestScheduleAnticipationActionStateTransitions:
                 target_time=test_now + timedelta(hours=1),
                 target_temp=21.0,
                 scheduler_entity_id="schedule.heating",
-                lhs=2.0,
             )
 
         cancel_timer.assert_called_once()
@@ -766,7 +725,6 @@ class TestScheduleAnticipationActionBlockedPropagation:
                 target_time=test_now + timedelta(hours=1),
                 target_temp=21.0,
                 scheduler_entity_id="switch.non_vacation",
-                lhs=2.0,
             )
 
         assert result == "switch.non_vacation"
@@ -790,7 +748,6 @@ class TestScheduleAnticipationActionBlockedPropagation:
                 target_time=test_now + timedelta(hours=1),
                 target_temp=21.0,
                 scheduler_entity_id="switch.non_vacation",
-                lhs=2.0,
             )
 
         assert result is None
@@ -903,7 +860,6 @@ class TestScheduleAnticipationActionCrossMidnight:
                 target_time=target_time,
                 target_temp=20.0,
                 scheduler_entity_id="switch.weekdays",
-                lhs=0.5,
             )
 
     @staticmethod

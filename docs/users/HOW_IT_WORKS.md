@@ -204,15 +204,15 @@ When preheating is already active, IHP does not cancel it on every recalculation
 IHP cancels and reschedules active preheating only if:
 
 1. The recalculation targets the same schedule target time
-2. The newly anticipated start is later than the previously scheduled start
-3. The postponement is at least the configured threshold (default: 15 minutes)
-4. The new anticipated start is still in the future
+2. The new anticipated start is at least the configured threshold (default: 15 minutes) after the current time
 
-This is how IHP handles a room that heats faster than predicted: the setpoint goes back to the current schedule, and a timer starts preheating again at the new anticipated start, so the target is still reached on time.
+This is how IHP handles a room that heats faster than predicted: the setpoint goes back to the current schedule, and a timer starts preheating again at the new anticipated start, so the target is still reached on time. The question is whether heating can stop now and wait, so the new start is compared with the current time. Each temperature change recalculates the start and moves it by a few minutes only, but these steps add up.
 
-If the new anticipated start moves earlier, IHP keeps current preheating active.
-If the new anticipated start is only slightly later (below threshold), IHP keeps current preheating active.
-If the new anticipated start is already past, IHP keeps current preheating active, since reverting would only restart it at once.
+The new start still includes the full dead time, because heating that stops and starts again pays the dead time again. Leaving it out would also make the preheat flap. Without the dead time, the start moves later and the preheat is cancelled. The next recalculation is then an ordinary one for a preheat that has not started, so it counts the full dead time again. Its start moves back earlier, is already past, and the preheat starts again at once.
+
+As a result, a room is postponed only when it is ahead by more than its dead time, the margin and the threshold together (about 50 minutes with a 30-minute dead time). A room with a long dead time, such as underfloor heating, is almost never postponed. This is intended: its stored heat keeps warming the room after the heating stops, so a short pause saves little and risks a late arrival.
+
+If the new anticipated start is less than the threshold after the current time, or already past, IHP keeps current preheating active.
 If the room reaches its target early, IHP keeps preheating active until the slot: the thermostat regulates on the target setpoint.
 If the slot being preheated is removed or moved, IHP reverts the preheating.
 

@@ -124,7 +124,7 @@
           "anticipation_recalc_tolerance_minutes": "Delta temporel de réversion du préchauffage (minutes)"
         },
         "data_description": {
-          "anticipation_recalc_tolerance_minutes": "Report minimal de l'heure de démarrage anticipée qui annule un préchauffage actif et le replanifie. Par défaut : 15 min."
+          "anticipation_recalc_tolerance_minutes": "Un préchauffage actif est annulé et replanifié quand la pièce est en avance, c'est-à-dire quand son démarrage recalculé a lieu dans au moins ce nombre de minutes. Par défaut : 15 min."
         }
       },
       "wake_up_menu": {
@@ -243,7 +243,7 @@
           "anticipation_recalc_tolerance_minutes": "Delta temporel de réversion du préchauffage (minutes)"
         },
         "data_description": {
-          "anticipation_recalc_tolerance_minutes": "Report minimal de l'heure de démarrage anticipée qui annule un préchauffage actif et le replanifie. Par défaut : 15 min."
+          "anticipation_recalc_tolerance_minutes": "Un préchauffage actif est annulé et replanifié quand la pièce est en avance, c'est-à-dire quand son démarrage recalculé a lieu dans au moins ce nombre de minutes. Par défaut : 15 min."
         }
       },
       "preset_temperatures": {

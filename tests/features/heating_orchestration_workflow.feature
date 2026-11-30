@@ -37,6 +37,7 @@ Feature: Heating Orchestration Workflow
   # REVERT LOGIC — Room heating faster than predicted: postpone, then resume
   # A preheat that would reach the target too early is reverted and a timer
   # restarts it at the new anticipated start, so the target is still met on time.
+  # The new start is measured from now: heating must be able to wait (#318).
   # ===================================================================
 
   Scenario: Room heating faster than predicted postpones preheating to the new start
@@ -47,6 +48,17 @@ Feature: Heating Orchestration Workflow
     Then the active preheating should be canceled
     And a new preheating timer should be rescheduled for 06:15
     And the preheating state should be reset to inactive
+
+  Scenario: A room ahead of its preheat is postponed even when each recalculation moves its start a little
+    Given the orchestrator is configured with all use cases
+    And preheating is currently active for target time 07:00
+    When at 05:50 the anticipated start is 05:58
+    And the orchestrator calculates and schedules anticipation
+    Then preheating should continue without interruption
+    When at 05:52 the anticipated start is 06:08
+    And the orchestrator calculates and schedules anticipation
+    Then the preheating should be postponed
+    And a new preheating timer should be rescheduled for 06:08
 
   Scenario: Continue preheating when anticipated start is still in the past
     Given the orchestrator is configured with all use cases
