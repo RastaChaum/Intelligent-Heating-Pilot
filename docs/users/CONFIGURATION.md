@@ -426,7 +426,7 @@ The same delay applies to Versatile Thermostat **load shedding** (`power` preset
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| **Preheating Revert Time Delta** | 15 min | 1–60 min | How long heating must be able to wait before an active preheating is cancelled and rescheduled |
+| **Preheating Revert Time Delta** | 15 min | 1–60 min | How far after now the recalculated start of an active preheating must fall (the room is ahead) for it to be cancelled and rescheduled |
 
 This setting controls how IHP reacts when anticipation is recalculated while preheating is already active.
 

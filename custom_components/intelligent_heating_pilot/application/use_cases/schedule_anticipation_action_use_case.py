@@ -482,9 +482,10 @@ class ScheduleAnticipationActionUseCase:
         temperature change and each one moves the start by a few minutes only: a reference
         that follows them never reaches the tolerance, however far ahead the room gets (#318).
 
-        The start keeps the full dead time: heating that starts again pays it again, and a
-        start computed without it would fall in the past on the next recalculation, which
-        would start the preheat again at once (#182).
+        The start keeps the full dead time, because heating that starts again pays it again.
+        Without it, the later start would cancel the preheat; the next recalculation, made for
+        a preheat no longer running, counts the full dead time again, finds a start already
+        past and starts the preheat again at once (#182).
 
         Args:
             anticipated_start: The start this recalculation gives
