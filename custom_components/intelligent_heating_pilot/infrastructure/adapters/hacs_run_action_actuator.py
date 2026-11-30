@@ -106,6 +106,17 @@ class HacsRunActionActuator(IPreheatActuator):
         """
         return PreheatRecovery(RecoveryOutcome.NOTHING)
 
+    async def reapply_resumed(self, timeslot: ScheduledTimeslot) -> ActuationResult:
+        """A delegated preheat keeps no record and is never resumed: nothing to put back.
+
+        Args:
+            timeslot: Unused.
+
+        Returns:
+            Always ``UNSUPPORTED``.
+        """
+        return ActuationResult.UNSUPPORTED
+
     async def hand_over(self, timeslot: ScheduledTimeslot) -> ActuationResult:
         """Start the slot: a delegated preheat has no record to carry over."""
         return await self.start(timeslot)

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **ha-chauffage can be used as a scheduler** (#155) – Pick the *Next change* sensor of your thermostat like any scheduler. IHP recognises it by the integration that registered it, so a plain timestamp sensor remains a wake-up source. At the anticipated start it applies the change to the thermostat itself, a preset as a preset and a temperature as a temperature, with a context that has a parent so ha-chauffage creates no override. Only changes in `heat` mode are anticipated, an `unknown` sensor means no slot, and a moved or removed change cancels the preheat. See the Configuration guide.
+
+### Fixed
+
+- **A preheat in progress keeps going after a Home Assistant restart** (#155) – When Home Assistant starts, a scheduler can set the thermostat back to its current slot after IHP has picked up its preheat: ha-chauffage does once the thermostat is ready. IHP reported the preheat as resumed but left the thermostat on the earlier slot, so the room was late. For 10 minutes after it picks up a preheat, IHP now applies it again when the thermostat goes back to the state it had before the preheat. A change made by a user from Home Assistant, or to any other preset or temperature, is still left alone.
+- **Learning sensors keep updating after a device reload** (#320) – After a device was reloaded (by "Apply" in its options, or for every device when a central setting changed), the learned slope and dead time sensors stopped changing until Home Assistant restarted. The learning itself went on, but reached the unloaded device instead of the reloaded one. Learning settings changed in the options also only applied at the next restart. Each reload now starts its learning afresh, and the sensors follow the daily refresh again.
+- **Clearer help when heating starts too early** – The troubleshooting guide shows how to check the start against the learned slope and dead time, and what to do when they are off.
+- **Help when learned values stop changing** – The troubleshooting guide lists why IHP keeps none of a room's cycles, and how to check each cause. The causes are preheats longer than Maximum Cycle Duration, a room that barely warms because the thermostat's TPI coefficients (often learned by VTherm's auto-TPI) send too little power, and load shedding during the preheats.
+
 ## [0.8.0] - 2026-11-22
 
 This release lets IHP drive the heating itself on every scheduler, preheat for a phone alarm or any date-time entity, and work with any `climate` entity. The device options become a menu of themes, and a central configuration holds the settings your devices share. Existing devices keep every value they hold: nothing to migrate.

@@ -11,6 +11,9 @@ import pytest
 from custom_components.intelligent_heating_pilot.application.use_cases import (
     ControlPreheatingUseCase,
 )
+from custom_components.intelligent_heating_pilot.domain.constants import (
+    RESUMED_PREHEAT_GUARD_SECONDS,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects import (
     ActuationResult,
     CancelReason,
@@ -189,3 +192,89 @@ class TestRecover:
 
         actuator.cancel.assert_awaited_once()
         assert actuator.cancel.await_args.args[0] == self.SLOT_OBJECT
+
+
+class TestKeepResumedPreheat:
+    """A preheat resumed after a restart is put back for a while if a scheduler undid it (#155)."""
+
+    SLOT_OBJECT = ScheduledTimeslot(
+        target_time=SLOT,
+        target_temp=21.0,
+        timeslot_id="slot",
+        scheduler_entity=ENTITY,
+        action=SlotAction(preset="comfort"),
+    )
+
+    @staticmethod
+    async def _resumed(clock: list[float], recovered=None) -> tuple[ControlPreheatingUseCase, Mock]:
+        actuator = Mock()
+        actuator.recover = AsyncMock(
+            return_value=PreheatRecovery(
+                RecoveryOutcome.RESUMED, recovered or TestKeepResumedPreheat.SLOT_OBJECT
+            )
+        )
+        actuator.reapply_resumed = AsyncMock(return_value=ActuationResult.APPLIED)
+        actuator.start = AsyncMock(return_value=ActuationResult.APPLIED)
+        actuator.cancel = AsyncMock()
+        use_case = ControlPreheatingUseCase(actuator, clock=lambda: clock[0])
+        await use_case.recover_preheating(_no_answer)
+        return use_case, actuator
+
+    @pytest.mark.asyncio
+    async def test_the_resumed_slot_is_put_back_during_the_guard(self) -> None:
+        clock = [1000.0]
+        use_case, actuator = await self._resumed(clock)
+        clock[0] += RESUMED_PREHEAT_GUARD_SECONDS - 1
+
+        await use_case.keep_resumed_preheat()
+
+        actuator.reapply_resumed.assert_awaited_once_with(self.SLOT_OBJECT)
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_put_back_once_the_guard_is_over(self) -> None:
+        clock = [1000.0]
+        use_case, actuator = await self._resumed(clock)
+        clock[0] += RESUMED_PREHEAT_GUARD_SECONDS
+
+        await use_case.keep_resumed_preheat()
+        clock[0] = 1000.0  # a clock going back cannot revive a guard that ended
+        await use_case.keep_resumed_preheat()
+
+        actuator.reapply_resumed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_put_back_after_a_user_changed_the_thermostat(self) -> None:
+        use_case, actuator = await self._resumed([1000.0])
+
+        use_case.release_resumed_preheat()
+        await use_case.keep_resumed_preheat()
+
+        actuator.reapply_resumed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_put_back_once_the_preheat_was_cancelled(self) -> None:
+        use_case, actuator = await self._resumed([1000.0])
+        await use_case.cancel_preheating()
+
+        await use_case.keep_resumed_preheat()
+
+        actuator.reapply_resumed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_put_back_for_a_preheat_that_did_not_resume(self) -> None:
+        use_case, actuator = _use_case(ActuationResult.APPLIED)
+        actuator.reapply_resumed = AsyncMock()
+        await _start(use_case, SlotAction(preset="comfort"))
+
+        await use_case.keep_resumed_preheat()
+
+        actuator.reapply_resumed.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_preheat_put_back_is_reported_once_at_info(self, caplog) -> None:
+        use_case, _ = await self._resumed([1000.0])
+
+        with caplog.at_level(logging.INFO, logger=MODULE):
+            await use_case.keep_resumed_preheat()
+
+        assert any("applied again" in record.getMessage() for record in caplog.records)

@@ -207,3 +207,44 @@ class TestClaimedByOther:
 
     def test_an_unavailable_climate_is_not_claimed(self, policy) -> None:
         assert not policy.is_claimed_by_other(_record(), None)
+
+
+class TestBackToPrevious:
+    """A scheduler realigning the thermostat brings it back to the state before the preheat."""
+
+    def test_the_earlier_preset_is_back(self, policy) -> None:
+        assert policy.is_back_to_previous(_record(), _snapshot(preset="eco"))
+
+    def test_the_preset_is_compared_whatever_its_case(self, policy) -> None:
+        assert policy.is_back_to_previous(_record(), _snapshot(preset="Eco"))
+
+    def test_another_preset_is_not_the_earlier_state(self, policy) -> None:
+        assert not policy.is_back_to_previous(_record(), _snapshot(preset="boost"))
+
+    def test_the_preheat_still_in_place_is_not_the_earlier_state(self, policy) -> None:
+        assert not policy.is_back_to_previous(_record(), _snapshot(preset="comfort"))
+
+    def test_the_earlier_temperature_of_a_climate_without_preset_is_back(self, policy) -> None:
+        record = _record(previous=_snapshot(preset="none", temperature=19.0))
+
+        assert policy.is_back_to_previous(record, _snapshot(preset="none", temperature=19.0))
+
+    def test_another_temperature_is_not_the_earlier_state(self, policy) -> None:
+        record = _record(previous=_snapshot(preset="none", temperature=19.0))
+
+        assert not policy.is_back_to_previous(record, _snapshot(preset="none", temperature=21.0))
+
+    def test_a_preset_selected_over_an_earlier_temperature_is_not_the_earlier_state(
+        self, policy
+    ) -> None:
+        record = _record(previous=_snapshot(preset="none", temperature=18.0))
+
+        assert not policy.is_back_to_previous(record, _snapshot(preset="eco", temperature=18.0))
+
+    def test_an_earlier_state_without_preset_or_temperature_is_never_back(self, policy) -> None:
+        record = _record(previous=_snapshot(preset="none", temperature=None))
+
+        assert not policy.is_back_to_previous(record, _snapshot(preset="none", temperature=None))
+
+    def test_an_unavailable_climate_is_not_back(self, policy) -> None:
+        assert not policy.is_back_to_previous(_record(), None)

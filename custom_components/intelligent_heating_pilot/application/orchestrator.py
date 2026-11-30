@@ -136,6 +136,13 @@ class HeatingOrchestrator:
         """
         return self._control_preheating.is_preheating_active()
 
+    def climate_changed_by_user(self) -> None:
+        """Tell IHP that a user changed the thermostat's setting.
+
+        A preheat resumed after a restart is then no longer put back: the change is theirs.
+        """
+        self._control_preheating.release_resumed_preheat()
+
     async def calculate_and_schedule_anticipation(self, ihp_enabled: bool = True) -> dict[str, Any]:
         """Calculate anticipation and handle scheduling based on IHP status.
 
@@ -214,6 +221,8 @@ class HeatingOrchestrator:
         )
 
         await self._recover_preheating_once()
+        if ihp_enabled:
+            await self._control_preheating.keep_resumed_preheat()
 
         excluded = seed_excluded
         blocked: list[str] = list(seed_excluded)
