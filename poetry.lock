@@ -5876,14 +5876,14 @@ files = [
 
 [[package]]
 name = "vtherm-api"
-version = "0.11.0"
+version = "0.13.1"
 description = "The API of the Versatile Thermostat integration for Home Assistant"
 optional = false
 python-versions = ">=3.13"
 groups = ["dev"]
 files = [
-    {file = "vtherm_api-0.11.0-py3-none-any.whl", hash = "sha256:63186cd5ca78b860dd3bb921952d66260cb05cc89e982be0efd310c201967e35"},
-    {file = "vtherm_api-0.11.0.tar.gz", hash = "sha256:354ac3ee96a83a2022986bc057d2e9c3bb4c123b9a8585f3057c981bdd7f1b5d"},
+    {file = "vtherm_api-0.13.1-py3-none-any.whl", hash = "sha256:48e14d46a9050ccce164a2bfb88150136321ba62c50da33ef37754f1b59e18d3"},
+    {file = "vtherm_api-0.13.1.tar.gz", hash = "sha256:f6d1d30d0cd980fa3820bf25ddf47ed017a6ccc77bdf80e71a886b8bc114b4a0"},
 ]
 
 [package.extras]
