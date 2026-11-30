@@ -27,8 +27,8 @@ jobs:
 
           # A branch can be the head of several open PRs: the promotion
           # proposes chore/changelog-vX.Y.Z to main and to integration.
-          # Deleting it when the first one merges would close the other, so it
-          # is kept until the last one merges. When the lookup fails, the
+          # Deleting it when the first one merges leaves the other unmergeable,
+          # so it is kept until the last one merges. When the lookup fails, the
           # branch is kept too: a stale branch is cheaper than a closed PR.
           if ! OPEN_PRS=$(gh pr list --repo "$REPOSITORY" --head "$BRANCH" --state open \
             --json number,isCrossRepository \
