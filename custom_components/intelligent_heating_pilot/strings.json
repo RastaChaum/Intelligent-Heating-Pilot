@@ -124,7 +124,7 @@
           "anticipation_recalc_tolerance_minutes": "Preheating Revert Time Delta (minutes)"
         },
         "data_description": {
-          "anticipation_recalc_tolerance_minutes": "An active preheating is cancelled and rescheduled when the room is ahead of it: its recalculated start falls at least this long after now. Default: 15 min."
+          "anticipation_recalc_tolerance_minutes": "An active preheat is cancelled and rescheduled when the room is ahead of schedule, that is, when its recalculated start is at least this many minutes away. Default: 15 min."
         }
       },
       "wake_up_menu": {
@@ -243,7 +243,7 @@
           "anticipation_recalc_tolerance_minutes": "Preheating Revert Time Delta (minutes)"
         },
         "data_description": {
-          "anticipation_recalc_tolerance_minutes": "An active preheating is cancelled and rescheduled when the room is ahead of it: its recalculated start falls at least this long after now. Default: 15 min."
+          "anticipation_recalc_tolerance_minutes": "An active preheat is cancelled and rescheduled when the room is ahead of schedule, that is, when its recalculated start is at least this many minutes away. Default: 15 min."
         }
       },
       "preset_temperatures": {
