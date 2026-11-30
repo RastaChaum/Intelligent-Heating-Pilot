@@ -18,8 +18,14 @@ Do not commit versioned release-note markdown files at the repository root.
 4. Test the RC in production-like conditions.
 5. Fix issues on `integration` and increment the RC if needed.
 6. Merge `integration` into `main` when the RC is accepted.
-7. Let the promotion workflow create the final stable release.
-8. Approve and merge the `chore/changelog-vX.Y.Z` PR it opens to stamp the CHANGELOG on `main`.
+7. Let the promotion workflow create the final stable release and close the issues it fixes.
+8. Approve and merge the two `chore/changelog-vX.Y.Z` PRs it opens to stamp the CHANGELOG on `main` and on `integration`.
+
+## Issues Closed by a Release
+
+GitHub closes an issue from `Closes #N` (or `Fixes`, `Resolves`) only when the PR targets the default branch, `main`. Fix and feature PRs target `integration`, so their issues stay open when the PR is merged. The promotion workflow closes them: it lists the PRs merged into `main` by the release (the `Merge pull request #N` commits it brings) and closes, with a comment naming the release, every open issue they close with a keyword in their description or link in their Development panel. Write `Closes #N` in the PR description for each issue the PR completes, and only for those: a PR that only touches an issue (`see #N`, `reported in #N`) leaves it open.
+
+The PR numbers and keywords are read by `scripts/release-gates.sh`, tested by `scripts/test-release-issues.sh`.
 
 ## Release Gates
 
@@ -31,7 +37,7 @@ The `integration` → `main` PR (`integration-pr.yml`) passes only when:
 
 The promotion workflow requires the same RC. Both use `scripts/release-gates.sh`, tested by `scripts/test-rc-check.sh`, so a merge the gate accepts can always be promoted.
 
-The same check accepts one other source branch: the `chore/changelog-vX.Y.Z` PR opened by the promotion workflow, as long as it only modifies `CHANGELOG.md`. A PR opened with `GITHUB_TOKEN` does not trigger workflows: set the optional `RELEASE_PR_TOKEN` secret (fine-grained PAT or GitHub App token with "Pull requests: write") to have its checks run automatically, or close and reopen the PR.
+The same check accepts one other source branch: the `chore/changelog-vX.Y.Z` PR opened by the promotion workflow, as long as it only modifies `CHANGELOG.md`. The same branch is proposed to `integration` in a second PR, because `integration` requires the `validate-pr` check and refuses a direct push. A PR opened with `GITHUB_TOKEN` does not trigger workflows: set the optional `RELEASE_PR_TOKEN` secret (fine-grained PAT or GitHub App token with "Pull requests: write") to have the checks of both PRs run automatically, or close and reopen them.
 
 ## Helper Commands
 
