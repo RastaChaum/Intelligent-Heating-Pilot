@@ -303,6 +303,9 @@ for formatting early, late, not reached and left out.
 ## Out of Scope
 
 - Correcting the anticipation from the measured bias (the error is its input later).
+- The economy mode itself (maintainer, 2026-12-01): it will set the priority of the confidence
+  AND shift the anticipation, so that preheats rarely arrive early rather than rarely late. It
+  is a feature of its own: a setting, and an anticipation correction from the measured errors.
 - Per-slot confidence.
 - Measuring compute-only preheats.
 
