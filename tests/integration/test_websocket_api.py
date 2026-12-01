@@ -29,7 +29,13 @@ from custom_components.intelligent_heating_pilot.heating_application import Heat
 from custom_components.intelligent_heating_pilot.infrastructure.websocket_api import (
     async_register_websocket_api,
 )
-from tests.cycle_exclusion_stack import DEVICE_ID, LearningStack, build_learning_stack
+from tests.cycle_exclusion_stack import (
+    DEVICE_ID,
+    STACK_NOW,
+    LearningStack,
+    build_learning_stack,
+)
+from tests.unit.domain.fixtures import make_preheat_outcome
 
 DAY = datetime(2026, 11, 20, 5, 0, tzinfo=UTC)
 
@@ -155,7 +161,10 @@ async def test_slopes_and_preheats(
     assert len(slopes["hours"]) == 24
     assert slopes["hours"][7]["cycles"] == 3
     assert slopes["global_lhs"] == pytest.approx((3.0 + 1.08 + 1.08) / 3, abs=1e-3)
-    assert preheats == {"preheats": []}
+    assert preheats["preheats"] == []
+    assert preheats["outcomes"] == []
+    assert preheats["confidence"]["confidence"] is None
+    assert preheats["confidence"]["preheats_count"] == 0
 
 
 async def test_exclude_outdated_then_learn_from_one_again(
@@ -245,3 +254,27 @@ async def test_only_an_administrator_changes_exclusions(
     assert write["success"] is False
     assert write["error"]["code"] == "unauthorized"
     assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()
+
+
+async def test_preheats_return_the_measured_arrivals(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """The card reads the arrivals of driven preheats and the confidence (#301)."""
+    stack.arrival_store.outcomes = [
+        make_preheat_outcome(-5.0, days_ago=2, now=STACK_NOW),
+        make_preheat_outcome(25.0, days_ago=1, now=STACK_NOW, reached=False),
+    ]
+    client = await hass_ws_client(hass)
+
+    result = (await _call(client, type=f"{DOMAIN}/preheats", entry_id=DEVICE_ID))["result"]
+
+    latest, earlier = result["outcomes"]
+    assert latest["error_minutes"] == 25.0
+    assert latest["reached"] is False
+    assert latest["within_tolerance"] is False
+    assert earlier["error_minutes"] == -5.0
+    assert result["confidence"]["preheats_count"] == 2
+    assert result["confidence"]["within_tolerance_count"] == 1
+    # -5 min scores 0.99, 25 min late 0.47; weighted by age, then scaled for two preheats
+    assert result["confidence"]["confidence"] == pytest.approx(0.29, abs=0.01)
+    assert result["confidence"]["priority"] == "comfort"

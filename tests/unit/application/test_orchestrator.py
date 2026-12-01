@@ -18,11 +18,14 @@ from custom_components.intelligent_heating_pilot.application.use_cases import (
     CalculateAnticipationUseCase,
     ControlPreheatingUseCase,
     ScheduleAnticipationActionUseCase,
+    TrackPreheatArrivalUseCase,
     UpdateCacheDataUseCase,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects import (
     CancelReason,
+    PredictionConfidence,
     RecoveryOutcome,
+    ScheduledTimeslot,
 )
 
 
@@ -421,3 +424,83 @@ class TestPreheatRecovery:
         await orchestrator.calculate_and_schedule_anticipation()
 
         assert order == ["recover", "schedule"]
+
+
+class TestPredictionConfidence:
+    """The orchestrator feeds the arrival measurement and reports its confidence (#301)."""
+
+    @pytest.fixture
+    def tracker(self) -> Mock:
+        tracker = Mock(spec=TrackPreheatArrivalUseCase)
+        tracker.follow = AsyncMock()
+        tracker.reset = AsyncMock()
+        tracker.get_confidence = AsyncMock(
+            return_value=PredictionConfidence(0.8, 5, 4, 3.0, 7.2, 14.0, -5.0, 15.0)
+        )
+        return tracker
+
+    @pytest.fixture
+    def slot(self) -> ScheduledTimeslot:
+        return ScheduledTimeslot(
+            target_time=datetime(2025, 2, 10, 7, 0, tzinfo=UTC),
+            target_temp=21.0,
+            timeslot_id="switch.s_07:00",
+            scheduler_entity="switch.s",
+        )
+
+    @pytest.fixture
+    def orchestrator(self, tracker: Mock, slot: ScheduledTimeslot) -> HeatingOrchestrator:
+        calculate = Mock(spec=CalculateAnticipationUseCase)
+        calculate.calculate_anticipation_datas = AsyncMock(
+            return_value={
+                "anticipated_start_time": None,
+                "current_temp": 19.2,
+                "learned_heating_slope": 1.5,
+                "confidence_level": None,
+                "next_slot": slot,
+                "scheduler_entity": None,
+            }
+        )
+        control = Mock(spec=ControlPreheatingUseCase)
+        control.recover_preheating = AsyncMock(return_value=RecoveryOutcome.NOTHING)
+        control.keep_resumed_preheat = AsyncMock()
+        control.get_driven_timeslot = Mock(return_value=slot)
+        schedule = Mock(spec=ScheduleAnticipationActionUseCase)
+        schedule.handle_anticipation_scheduling = AsyncMock(return_value=None)
+        update = Mock(spec=UpdateCacheDataUseCase)
+        update.reset_cache = AsyncMock()
+        return HeatingOrchestrator(calculate, control, schedule, update, track_arrival=tracker)
+
+    @pytest.mark.asyncio
+    async def test_each_cycle_is_followed_and_reports_the_confidence(
+        self, orchestrator: HeatingOrchestrator, tracker: Mock, slot: ScheduledTimeslot
+    ) -> None:
+        data = await orchestrator.calculate_and_schedule_anticipation(ihp_enabled=True)
+
+        tracker.follow.assert_awaited_once_with(
+            driven_slot=slot,
+            next_slot_id=slot.timeslot_id,
+            current_temp=19.2,
+            slope=1.5,
+            ihp_enabled=True,
+        )
+        assert data["confidence_level"] == 0.8
+        assert data["prediction_confidence"]["preheats_count"] == 5
+
+    @pytest.mark.asyncio
+    async def test_the_service_path_reports_the_confidence_too(
+        self, orchestrator: HeatingOrchestrator
+    ) -> None:
+        data = await orchestrator.calculate_anticipation_only()
+
+        assert data["confidence_level"] == 0.8
+
+    @pytest.mark.asyncio
+    async def test_a_user_change_and_a_learning_reset_reach_the_tracker(
+        self, orchestrator: HeatingOrchestrator, tracker: Mock
+    ) -> None:
+        orchestrator.climate_changed_by_user()
+        await orchestrator.reset_all_learning_data("device")
+
+        tracker.note_user_change.assert_called_once()
+        tracker.reset.assert_awaited_once()

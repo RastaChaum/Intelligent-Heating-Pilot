@@ -26,12 +26,14 @@ from ...domain.services.learning_cycle_filter import (
 from ...domain.value_objects.contextual_lhs_by_hour import HOURS_PER_DAY
 from ...domain.value_objects.cycle_exclusion import CycleExclusion, CycleExclusionReason
 from ...domain.value_objects.heating import HeatingCycle
+from ...domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ...domain.value_objects.preheat_record import PreheatRecord
 
 if TYPE_CHECKING:
     from ...domain.interfaces import ICycleExclusionStorage, IPreheatRecordStore
     from ..heating_cycle_lifecycle_manager import HeatingCycleLifecycleManager
     from ..lhs_lifecycle_manager import LhsLifecycleManager
+    from .track_preheat_arrival_use_case import TrackPreheatArrivalUseCase
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,6 +127,7 @@ class LearningInsightsUseCase:
         contextual_lhs_calculator: ContextualLHSCalculatorService,
         exclusion_storage: ICycleExclusionStorage,
         record_store: IPreheatRecordStore,
+        arrival_tracker: TrackPreheatArrivalUseCase | None = None,
     ) -> None:
         """Initialize the use case.
 
@@ -136,6 +139,7 @@ class LearningInsightsUseCase:
             contextual_lhs_calculator: Files cycles under the hour learning uses.
             exclusion_storage: Tells why a cycle was excluded.
             record_store: Gives the stored preheat record.
+            arrival_tracker: Gives the measured arrivals of driven preheats (#301).
         """
         self._device_id = device_id
         self._heating_cycle_manager = heating_cycle_manager
@@ -143,6 +147,7 @@ class LearningInsightsUseCase:
         self._calculator = contextual_lhs_calculator
         self._exclusion_storage = exclusion_storage
         self._record_store = record_store
+        self._arrival_tracker = arrival_tracker
 
     async def get_cycles(self) -> CyclesInsight:
         """Return every stored cycle with its learning verdict.
@@ -219,3 +224,19 @@ class LearningInsightsUseCase:
         """
         record = await self._record_store.load()
         return (record,) if record is not None else ()
+
+    async def get_preheat_outcomes(self) -> tuple[PreheatOutcome, ...]:
+        """Return the measured arrivals of driven preheats, newest first (#301).
+
+        Returns:
+            The measured preheats kept within the retention; none without a tracker.
+        """
+        if self._arrival_tracker is None:
+            return ()
+        return await self._arrival_tracker.get_outcomes()
+
+    async def get_prediction_confidence(self) -> PredictionConfidence | None:
+        """Return the prediction confidence derived from those arrivals, None without a tracker."""
+        if self._arrival_tracker is None:
+            return None
+        return await self._arrival_tracker.get_confidence()

@@ -48,13 +48,34 @@ HUMIDITY_REFERENCE = 50.0  # Reference humidity percentage
 HUMIDITY_FACTOR = 0.002  # Impact factor per humidity percentage point
 CLOUD_COVERAGE_FACTOR = 0.001  # Solar gain factor per cloud coverage percentage
 
-# Confidence thresholds
-HIGH_CONFIDENCE_SLOPE = 1.5  # Slope threshold for high confidence (°C/h)
-MEDIUM_CONFIDENCE_SLOPE = 0.5  # Slope threshold for medium confidence (°C/h)
-BASE_HIGH_CONFIDENCE = 0.9  # Base confidence with good slope
-BASE_MEDIUM_CONFIDENCE = 0.75  # Base confidence with medium slope
-BASE_LOW_CONFIDENCE = 0.6  # Base confidence with low slope
-CONFIDENCE_BOOST_PER_SENSOR = 0.05  # Confidence increase per environmental sensor
+# Prediction confidence: how often a driven preheat got the room to its target on time (#301).
+# The room has arrived once it is within one sensor step of its target: most room sensors
+# report in 0.1 °C steps, and a value one step below cannot be told apart from the target.
+ARRIVAL_SENSOR_STEP_C = 0.1
+# An arrival within this many minutes of the slot is on time. A slow room gets the time one
+# sensor step takes at its slope instead, when longer: 0.1 °C at 0.3 °C/h is 20 minutes.
+ARRIVAL_TOLERANCE_MINUTES = 15.0
+# A room not arrived at its slot is watched this long after it, so that a late arrival is
+# measured rather than guessed from a slope that may be the very cause of the delay.
+ARRIVAL_OBSERVATION_AFTER_SLOT_MINUTES = 60.0
+# Arrival errors are capped at the longest anticipation, so one odd morning cannot swamp the mean.
+ARRIVAL_ERROR_LIMIT_MINUTES = float(MAX_ANTICIPATION_TIME)
+# Each measured preheat scores on a bell curve of its arrival error: 100 % on the slot, 50 % at
+# the half-width, close to 0 % beyond twice it. The half-width is 30 minutes for the nominal
+# tolerance, and grows with it for a slow room (a sensor step cannot be timed closer).
+ARRIVAL_SCORE_HALF_WIDTH_MINUTES = 30.0
+# The bell is slightly asymmetric: the side the priority cares about more is narrower by this
+# factor, the other one wider. With comfort first, a late room scores 50 % at 24 minutes and
+# an early one at 37.5 minutes; an economy priority swaps them.
+ARRIVAL_SCORE_ASYMMETRY = 1.25
+# A measured preheat weighs half as much every this many days: recent learning matters more.
+ARRIVAL_WEIGHT_HALF_LIFE_DAYS = 7.0
+# Below this many measured preheats the confidence is scaled down: one preheat on time is
+# luck, not proof (one preheat gives at most 20 %).
+ARRIVAL_FULL_CONFIDENCE_PREHEATS = 5
+# Readings kept for the preheat being measured: a value changes every 0.1 °C, so this covers
+# the longest anticipation of any room, and bounds the storage when a sensor flickers.
+ARRIVAL_MAX_READINGS = 300
 
 # Scheduler action verification
 # Absorbs floating-point representation noise only (VTherm's own step is 0.1-0.5°C);

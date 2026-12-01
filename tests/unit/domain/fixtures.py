@@ -1,8 +1,14 @@
 """Centralized test fixtures for domain layer tests (DRY principle)."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating import HeatingCycle
+from custom_components.intelligent_heating_pilot.domain.value_objects.preheat_arrival import (
+    ArrivalExclusionReason,
+    ArrivalObservation,
+    PreheatOutcome,
+    TemperatureReading,
+)
 
 
 def get_test_datetime() -> datetime:
@@ -181,3 +187,70 @@ MOCK_WEATHER_HISTORY_RESPONSE = [
         },
     ]
 ]
+
+
+# ---------------------------------------------------------------------------
+# Arrival of driven preheats (#301)
+# ---------------------------------------------------------------------------
+
+ARRIVAL_SLOT_TIME = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+
+
+def at_slot(minutes: float) -> datetime:
+    """Return a time relative to the arrival test slot (negative is before it)."""
+    return ARRIVAL_SLOT_TIME + timedelta(minutes=minutes)
+
+
+def make_arrival_observation(
+    readings: list[tuple[float, float]] | None = None,
+    target_temp: float = 20.0,
+    slope: float | None = 1.0,
+    exclusion: ArrivalExclusionReason | None = None,
+    timeslot_id: str = "schedule.living_07:00",
+) -> ArrivalObservation:
+    """Build an observation of a preheat for a 07:00 slot.
+
+    Args:
+        readings: (minutes relative to the slot, temperature) pairs, oldest first.
+        target_temp: Target of the slot.
+        slope: Slope in effect, °C/h.
+        exclusion: Why the preheat does not count.
+        timeslot_id: Identity of the slot.
+    """
+    observation = ArrivalObservation(
+        timeslot_id=timeslot_id,
+        scheduler_entity="schedule.living",
+        slot_time=ARRIVAL_SLOT_TIME,
+        target_temp=target_temp,
+        slope=slope,
+        started_at=at_slot(-120),
+        exclusion=exclusion,
+    )
+    for minutes, temperature in readings or []:
+        observation = observation.with_reading(TemperatureReading(at_slot(minutes), temperature))
+    return observation
+
+
+def make_preheat_outcome(
+    error_minutes: float,
+    days_ago: float = 0.0,
+    now: datetime = ARRIVAL_SLOT_TIME,
+    tolerance_minutes: float = 15.0,
+    exclusion: ArrivalExclusionReason | None = None,
+    reached: bool = True,
+) -> PreheatOutcome:
+    """Build a measured preheat whose slot was some days before ``now``."""
+    slot_time = now - timedelta(days=days_ago)
+    return PreheatOutcome(
+        timeslot_id=f"schedule.living_{slot_time.isoformat()}",
+        scheduler_entity="schedule.living",
+        slot_time=slot_time,
+        target_temp=20.0,
+        started_at=slot_time - timedelta(hours=1),
+        error_minutes=error_minutes,
+        reached=reached,
+        gap_at_slot_c=0.0,
+        slope=1.0,
+        tolerance_minutes=tolerance_minutes,
+        exclusion=exclusion,
+    )

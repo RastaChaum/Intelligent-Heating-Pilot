@@ -308,10 +308,10 @@ target_temp: 21.0
 current_temp: 18.5
 estimated_duration_minutes: 33.0
 learned_heating_slope: 2.1
-confidence_level: 0.9
+confidence_level: 0.8
 ```
 
-When IHP cannot calculate (no current temperature, for instance), `anticipated_start_time`, `estimated_duration_minutes` and `confidence_level` are `null`.
+`confidence_level` is the [prediction confidence](HOW_IT_WORKS.md#-confidence-levels) (0-1), measured on the preheats IHP drove; it is `null` until one is measured. When IHP cannot calculate (no current temperature, for instance), `anticipated_start_time` and `estimated_duration_minutes` are `null`.
 
 **Use these values in your automations** to create intelligent, adaptive heating schedules!
 
@@ -601,7 +601,7 @@ After configuration, IHP creates these entities on your device:
 | **Global Learned Heating Slope** | How fast your room heats (°C/hour), all hours combined | Every heating cycle |
 | **Contextual Learned Heating Slope** | Slope learned for the hour nearest to the next slot (a 6:45 slot uses 7:00, shown in the `scheduled_hour` attribute); *unknown* until that hour is learned (the global slope is used meanwhile) | Every heating cycle |
 | **Dead Time** | System delay in temperature response (minutes) | Every heating cycle |
-| **Prediction Confidence** | An indication of how reliable the prediction is (%), see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels) | Every update cycle |
+| **Prediction Confidence** | How close to their slot the preheats IHP drove reached their target (%), with the median and mean arrival errors as attributes; *unknown* until a preheat is measured, see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels) | Each measured preheat |
 
 ---
 

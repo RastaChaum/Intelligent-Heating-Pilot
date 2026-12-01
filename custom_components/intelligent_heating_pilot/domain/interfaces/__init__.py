@@ -19,6 +19,7 @@ from .heating_cycle_storage_interface import IHeatingCycleStorage
 from .historical_data_adapter_interface import IHistoricalDataAdapter
 from .lhs_storage_interface import ILhsStorage
 from .preheat_actuator_interface import IPreheatActuator
+from .preheat_arrival_store_interface import IPreheatArrivalStore
 from .preheat_record_store_interface import IPreheatRecordStore
 from .preset_temperature_resolver_interface import IPresetTemperatureResolver
 from .schedule_slot_lookup_interface import IScheduleSlotLookup
@@ -33,6 +34,7 @@ __all__ = [
     "IClimateCommander",
     "IClimateDataReader",
     "IPreheatActuator",
+    "IPreheatArrivalStore",
     "IPresetTemperatureResolver",
     "IWakeUpSourceReader",
     "IPreheatRecordStore",

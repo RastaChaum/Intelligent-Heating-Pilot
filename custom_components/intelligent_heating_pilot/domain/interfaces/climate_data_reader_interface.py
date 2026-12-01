@@ -87,3 +87,15 @@ class IClimateDataReader(ABC):
         Returns:
             The snapshot, or ``None`` when the climate entity is unavailable.
         """
+
+    def is_heating_disturbed(self) -> bool:
+        """Tell whether the climate reports, now, that it cannot heat normally.
+
+        Load shedding, safety mode or an open window keep the room from heating as predicted,
+        so a preheat during which one happens says nothing about the prediction (#301).
+        Climates that report none of them are never disturbed: this default.
+
+        Returns:
+            ``True`` while such a disturbance is reported.
+        """
+        return False

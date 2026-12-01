@@ -25,6 +25,7 @@ from .application.use_cases import (
     LearningInsightsUseCase,
     ManageCycleExclusionsUseCase,
     ScheduleAnticipationActionUseCase,
+    TrackPreheatArrivalUseCase,
     UpdateCacheDataUseCase,
 )
 from .const import CONF_IHP_ENABLED, DECISION_MODE_SIMPLE, DOMAIN, EVENT_DEAD_TIME_UPDATED
@@ -49,6 +50,7 @@ from .infrastructure.adapters import (
     HAEnvironmentReader,
     HAHeatingCycleStorage,
     HALhsStorage,
+    HAPreheatArrivalStorage,
     HAPreheatRecordStorage,
     HASchedulerOwnershipResolver,
     HASchedulerReader,
@@ -305,6 +307,13 @@ class HeatingApplication:
         )
 
         self._record_store = HAPreheatRecordStorage(self.hass, self._device_id)
+        # Arrivals of driven preheats, from which the prediction confidence comes (#301)
+        self._arrival_tracker = TrackPreheatArrivalUseCase(
+            store=HAPreheatArrivalStorage(self.hass, self._device_id),
+            climate_reader=self._climate_data_reader,
+            now=dt_util.now,
+            retention_days=self._data_retention_days,
+        )
         ownership_resolver = HASchedulerOwnershipResolver(
             self.hass, wake_up_source_ids=frozenset(self._wake_up_source_ids)
         )
@@ -371,6 +380,7 @@ class HeatingApplication:
             contextual_lhs_calculator=contextual_lhs_calculator,
             exclusion_storage=exclusion_storage,
             record_store=self._record_store,
+            arrival_tracker=self._arrival_tracker,
         )
         self._cycle_exclusions = ManageCycleExclusionsUseCase(
             device_id=self._device_id,
@@ -425,6 +435,7 @@ class HeatingApplication:
             control_preheating=control_preheating,
             schedule_anticipation_action=schedule_anticipation_action,
             update_cache=update_cache,
+            track_arrival=self._arrival_tracker,
         )
         # Wire the timer-fired blocked-scheduler retry path (breaks the
         # construction-order circular dependency: the orchestrator needs
@@ -753,6 +764,7 @@ class HeatingApplication:
                 "current_temp": anticipation_data.get("current_temp"),
                 "learned_heating_slope": anticipation_data.get("learned_heating_slope"),
                 "confidence_level": anticipation_data.get("confidence_level"),
+                "prediction_confidence": anticipation_data.get("prediction_confidence"),
                 "scheduler_entity": anticipation_data.get("scheduler_entity", ""),
                 "humidity": anticipation_data.get("humidity"),
                 "cloud_coverage": anticipation_data.get("cloud_coverage"),
