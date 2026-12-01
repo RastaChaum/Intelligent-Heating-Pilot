@@ -3,41 +3,75 @@
 The global LHS, the contextual LHS and the dead time all use this rule, so a cycle
 rejected by one is never averaged by another (#223, #245).
 
-A cycle is excluded because the thermostat reported a disturbance (load shedding, safety
-mode) or because it never warmed the room, not because it heated slowly: a speed floor
-cannot tell a disturbed cycle from a genuinely slow heating system such as underfloor
-heating, and it dropped the slowest preheats, the very ones that teach IHP to start
-earlier (#255).
+A cycle is excluded because the user excluded it (#329), because the thermostat reported a
+disturbance (load shedding, safety mode) or because it never warmed the room, not because it
+heated slowly: a speed floor cannot tell a disturbed cycle from a genuinely slow heating
+system such as underfloor heating, and it dropped the slowest preheats, the very ones that
+teach IHP to start earlier (#255).
 """
 
 from __future__ import annotations
+
+from enum import Enum
 
 from ..constants import LEGACY_MINIMUM_REALISTIC_LHS
 from ..value_objects import HeatingCycle
 
 
-def is_learnable_cycle(cycle: HeatingCycle) -> bool:
-    """Tell whether a cycle can be learned from.
+class CycleLearningVerdict(Enum):
+    """Whether a cycle is learned from, and if not, why (#329).
 
-    A cycle cached before its disturbance was recorded keeps the former speed floor:
-    some of those cycles were disturbed by safety mode (#223), and nothing else tells
-    them apart.
+    Exposed to the user, so each value names one cause the user can act on or understand.
+    """
+
+    USED = "used"
+    EXCLUDED = "excluded"
+    DISTURBED = "disturbed"
+    NO_HEATING_PHASE = "no_heating_phase"
+    NO_HEATING_SLOPE = "no_heating_slope"
+    LEGACY_TOO_SLOW = "legacy_too_slow"
+
+
+def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
+    """Tell whether a cycle can be learned from, and if not, why.
+
+    The user's exclusion comes first: it is the one decision the user made. A cycle cached
+    before its disturbance was recorded keeps the former speed floor: some of those cycles
+    were disturbed by safety mode (#223), and nothing else tells them apart.
 
     Args:
         cycle: The heating cycle to check.
 
     Returns:
-        True if the cycle was not disturbed, warmed the room and heated after its dead
-        time; for a cycle without a learning status, True if its slope is at least
-        LEGACY_MINIMUM_REALISTIC_LHS.
+        USED if the cycle is learned from, else the first reason it is not.
     """
+    if cycle.excluded:
+        return CycleLearningVerdict.EXCLUDED
     if not cycle.has_learning_status:
-        return cycle.avg_heating_slope >= LEGACY_MINIMUM_REALISTIC_LHS
-    return (
-        cycle.disturbed is False
-        and cycle.heating_phase_observed is True
-        and cycle.avg_heating_slope > 0
-    )
+        if cycle.avg_heating_slope >= LEGACY_MINIMUM_REALISTIC_LHS:
+            return CycleLearningVerdict.USED
+        return CycleLearningVerdict.LEGACY_TOO_SLOW
+    if cycle.disturbed is not False:
+        return CycleLearningVerdict.DISTURBED
+    if cycle.heating_phase_observed is not True:
+        return CycleLearningVerdict.NO_HEATING_PHASE
+    if cycle.avg_heating_slope <= 0:
+        return CycleLearningVerdict.NO_HEATING_SLOPE
+    return CycleLearningVerdict.USED
+
+
+def is_learnable_cycle(cycle: HeatingCycle) -> bool:
+    """Tell whether a cycle can be learned from.
+
+    Args:
+        cycle: The heating cycle to check.
+
+    Returns:
+        True if the user did not exclude the cycle and, for a cycle with a learning status,
+        it was not disturbed, warmed the room and heated after its dead time; for a cycle
+        without one, if its slope is at least LEGACY_MINIMUM_REALISTIC_LHS.
+    """
+    return learning_verdict(cycle) is CycleLearningVerdict.USED
 
 
 def filter_learnable_cycles(cycles: list[HeatingCycle]) -> list[HeatingCycle]:

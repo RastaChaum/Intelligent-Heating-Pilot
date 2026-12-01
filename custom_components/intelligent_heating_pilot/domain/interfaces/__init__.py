@@ -10,6 +10,7 @@ from .central_config_reader_interface import ICentralConfigReader
 from .climate_commander_interface import IClimateCommander
 from .climate_data_reader_interface import IClimateDataReader
 from .context_reader_interface import IContextReader
+from .cycle_exclusion_storage_interface import ICycleExclusionStorage
 from .decision_strategy_interface import IDecisionStrategy
 from .device_config_reader_interface import IDeviceConfigReader
 from .environment_reader_interface import IEnvironmentReader
@@ -40,6 +41,7 @@ __all__ = [
     "ISchedulerReader",
     "IEnvironmentReader",
     "IContextReader",
+    "ICycleExclusionStorage",
     "ILhsStorage",
     "IDecisionStrategy",
     "IHeatingCycleService",
