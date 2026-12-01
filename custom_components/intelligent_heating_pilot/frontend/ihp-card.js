@@ -1,0 +1,810 @@
+// Lovelace card of an Intelligent Heating Pilot device (#329): status, timeline, learned
+// slope by hour and heating cycles, with the exclusion of cycles from learning.
+//
+// Plain Web Components and native ES modules: nothing to build, no third-party code. The
+// integration serves this directory under a versioned URL and loads this module.
+
+import "./ihp-card-editor.js";
+import {
+  excludeOutdatedCycles,
+  fetchHistory,
+  getCycles,
+  getPreheats,
+  getSlopes,
+  listInstances,
+  resetLearning,
+  setCyclesExcluded,
+} from "./ihp-api.js";
+import { cycleCurveSvg, hourlySvg, timelineSvg } from "./ihp-charts.js";
+import {
+  anticipationsFromHistory,
+  climateSeries,
+  contextualHour,
+  curvePoints,
+  cycleBands,
+  deriveState,
+  filterCycles,
+  lastCycle,
+  newestFirst,
+  outdatedSummary,
+  parseHistory,
+  withCurrentAnticipation,
+} from "./ihp-data.js";
+import {
+  esc,
+  fmtDateTime,
+  fmtDuration,
+  fmtHour,
+  fmtNumber,
+  fmtPercent,
+  fmtSlope,
+  fmtTemp,
+  fmtTime,
+  fmtWhen,
+  languageOf,
+  timeZoneOf,
+  toDate,
+} from "./ihp-format.js";
+import { translator } from "./ihp-i18n.js";
+import { CARD_STYLES } from "./ihp-styles.js";
+
+export const CARD_TYPE = "intelligent-heating-pilot-card";
+export const DEFAULT_CONFIG = {
+  days: 3,
+  show_status: true,
+  show_timeline: true,
+  show_slopes: true,
+  show_cycles: true,
+};
+const NARROW_WIDTH = 640;
+const REFRESH_MS = 5 * 60 * 1000;
+const RELOAD_DEBOUNCE_MS = 2000;
+const RESET_RELOAD_MS = 5000;
+const FUTURE_HOURS = 12;
+const PAGE_SIZE = 25;
+const HOUR_MS = 3600 * 1000;
+
+class IntelligentHeatingPilotCard extends HTMLElement {
+  constructor() {
+    super();
+    this._config = { ...DEFAULT_CONFIG };
+    this._hass = null;
+    this._data = this._emptyData();
+    this._width = 0;
+    this._filter = "all";
+    this._shown = PAGE_SIZE;
+    this._busy = false;
+    this._watched = new Map();
+    this.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = `<style>${CARD_STYLES}</style><ha-card><div id="root"></div></ha-card>
+      <dialog id="details"></dialog><dialog id="confirm"></dialog>`;
+    this._root = this.shadowRoot.getElementById("root");
+    this._details = this.shadowRoot.getElementById("details");
+    this._confirm = this.shadowRoot.getElementById("confirm");
+    for (const node of [this._root, this._details, this._confirm]) {
+      node.addEventListener("click", (event) => this._onClick(event));
+    }
+    this._details.addEventListener("close", () => {
+      this._dialog = null;
+    });
+  }
+
+  static getConfigElement() {
+    return document.createElement(`${CARD_TYPE}-editor`);
+  }
+
+  static getStubConfig() {
+    return { days: DEFAULT_CONFIG.days };
+  }
+
+  setConfig(config) {
+    if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+    const previous = this._config.entry_id;
+    this._config = { ...DEFAULT_CONFIG, ...config };
+    if (previous !== this._config.entry_id) {
+      this._data = this._emptyData();
+      if (this._hass) this._load();
+    }
+    this._render();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) {
+      this._load();
+      return;
+    }
+    if (this._watchedChanged()) {
+      this._scheduleReload();
+      this._render();
+    }
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  connectedCallback() {
+    this._observer = new ResizeObserver((entries) => {
+      const width = Math.round(entries[0].contentRect.width);
+      if (Math.abs(width - this._width) > 8) {
+        this._width = width;
+        this._render();
+      }
+    });
+    this._observer.observe(this);
+    this._timer = setInterval(() => this._load({ quiet: true }), REFRESH_MS);
+    if (this._hass && !this._data.loaded) this._load();
+  }
+
+  disconnectedCallback() {
+    this._observer?.disconnect();
+    clearInterval(this._timer);
+    clearTimeout(this._reloadTimer);
+  }
+
+  // ---------------------------------------------------------------- data
+
+  _emptyData() {
+    return {
+      loaded: false,
+      error: null,
+      instances: null,
+      cycles: null,
+      slopes: null,
+      preheats: [],
+      history: null,
+    };
+  }
+
+  get _t() {
+    return translator(languageOf(this._hass));
+  }
+
+  get _lang() {
+    return languageOf(this._hass);
+  }
+
+  get _tz() {
+    return timeZoneOf(this._hass);
+  }
+
+  get _instance() {
+    const instances = this._data.instances || [];
+    if (this._config.entry_id) return instances.find((i) => i.entry_id === this._config.entry_id);
+    return instances.find((i) => i.loaded) || instances[0];
+  }
+
+  get _isAdmin() {
+    return this._hass?.user?.is_admin === true;
+  }
+
+  _state(key) {
+    const entityId = this._instance?.entities?.[key];
+    return entityId ? this._hass?.states?.[entityId] : undefined;
+  }
+
+  _watchedChanged() {
+    const instance = this._instance;
+    if (!instance) return false;
+    const ids = [...Object.values(instance.entities || {}), instance.climate_entity];
+    let changed = false;
+    for (const id of ids.filter(Boolean)) {
+      const state = this._hass.states[id];
+      if (this._watched.get(id) !== state) {
+        this._watched.set(id, state);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  _scheduleReload() {
+    clearTimeout(this._reloadTimer);
+    this._reloadTimer = setTimeout(() => this._load({ quiet: true }), RELOAD_DEBOUNCE_MS);
+  }
+
+  async _load({ quiet = false } = {}) {
+    if (!this._hass || this._loading) return;
+    this._loading = true;
+    try {
+      const { instances } = await listInstances(this._hass);
+      this._data.instances = instances;
+      const instance = this._instance;
+      if (instance?.loaded) {
+        const id = instance.entry_id;
+        const [cycles, slopes, preheats, history] = await Promise.all([
+          getCycles(this._hass, id),
+          getSlopes(this._hass, id),
+          getPreheats(this._hass, id),
+          this._loadHistory(instance),
+        ]);
+        Object.assign(this._data, { cycles, slopes, preheats: preheats.preheats, history });
+      }
+      this._data.error = null;
+      this._watchedChanged();
+    } catch (err) {
+      if (!quiet || !this._data.loaded) this._data.error = err?.message || String(err);
+    } finally {
+      this._data.loaded = true;
+      this._loading = false;
+      this._render();
+    }
+  }
+
+  async _loadHistory(instance) {
+    if (!this._config.show_timeline) return null;
+    const climate = instance.climate_entity;
+    const anticipated = instance.entities?.anticipated_start_time;
+    const end = Date.now();
+    const start = end - this._config.days * 24 * HOUR_MS;
+    try {
+      const result = await fetchHistory(
+        this._hass,
+        [climate, anticipated].filter(Boolean),
+        start,
+        end,
+      );
+      return {
+        start,
+        climate: climateSeries(parseHistory(result, climate)),
+        anticipations: anticipationsFromHistory(parseHistory(result, anticipated)),
+      };
+    } catch (_err) {
+      return { start, climate: { room: [], setpoint: [] }, anticipations: [] };
+    }
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  _onClick(event) {
+    const target = event.target.closest("[data-action]");
+    if (!target) return;
+    const { action } = target.dataset;
+    const handlers = {
+      days: () => this._setDays(Number(target.dataset.days)),
+      filter: () => this._setFilter(target.dataset.filter),
+      more: () => this._showMore(),
+      open: () => this._openCycle(target.dataset.id),
+      "close-dialog": () => target.closest("dialog").close(),
+      exclude: () => this._toggleCycles([target.dataset.id], true),
+      include: () => this._toggleCycles([target.dataset.id], false),
+      "exclude-outdated": () => this._excludeOutdated(),
+      "include-outdated": () => this._includeOutdated(),
+      reset: () => this._askReset(),
+      "confirm-reset": () => this._reset(),
+    };
+    handlers[action]?.();
+  }
+
+  _setDays(days) {
+    this._config = { ...this._config, days };
+    this._data.history = null;
+    this._render();
+    this._load({ quiet: true });
+  }
+
+  _setFilter(filter) {
+    this._filter = filter;
+    this._shown = PAGE_SIZE;
+    this._render();
+  }
+
+  _showMore() {
+    this._shown += PAGE_SIZE;
+    this._render();
+  }
+
+  _toast(message) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", {
+        detail: { message },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  async _runAction(call, message) {
+    if (this._busy) return;
+    this._busy = true;
+    this._render();
+    try {
+      this._toast(message(await call()));
+    } catch (err) {
+      this._toast(this._t("toast.failed", { error: err?.message || String(err) }));
+    } finally {
+      this._busy = false;
+      await this._load({ quiet: true });
+      this._renderDetails();
+    }
+  }
+
+  _toggleCycles(ids, excluded) {
+    const t = this._t;
+    return this._runAction(
+      () => setCyclesExcluded(this._hass, this._instance.entry_id, ids, excluded),
+      ({ changed }) =>
+        changed
+          ? t(excluded ? "toast.excluded" : "toast.included", { count: changed })
+          : t("toast.nothing"),
+    );
+  }
+
+  _excludeOutdated() {
+    const t = this._t;
+    return this._runAction(
+      () => excludeOutdatedCycles(this._hass, this._instance.entry_id),
+      ({ excluded }) =>
+        excluded ? t("toast.excluded", { count: excluded }) : t("toast.nothing"),
+    );
+  }
+
+  _includeOutdated() {
+    const ids = outdatedSummary(this._data.cycles?.cycles || []).excludedForFormat.map((c) => c.id);
+    return this._toggleCycles(ids, false);
+  }
+
+  _askReset() {
+    const t = this._t;
+    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("reset.title"))}</h3>
+      <p>${esc(t("reset.text"))}</p></div>
+      <div class="actions">
+        <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
+        <button class="action danger primary" data-action="confirm-reset">${esc(t("reset.confirm"))}</button>
+      </div>`;
+    this._confirm.showModal();
+  }
+
+  async _reset() {
+    this._confirm.close();
+    const entityId = this._instance?.entities?.anticipated_start_time;
+    try {
+      await resetLearning(this._hass, entityId);
+      this._toast(this._t("toast.reset"));
+    } catch (err) {
+      this._toast(this._t("toast.failed", { error: err?.message || String(err) }));
+    }
+    setTimeout(() => this._load({ quiet: true }), RESET_RELOAD_MS);
+  }
+
+  async _openCycle(id) {
+    this._dialog = { id, points: null, loading: true };
+    this._renderDetails();
+    this._details.showModal();
+    const cycle = this._cycleById(id);
+    if (!cycle) return;
+    const margin = Math.max(10 * 60 * 1000, (Date.parse(cycle.end_time) - Date.parse(cycle.start_time)) * 0.1);
+    let points = [];
+    try {
+      const climate = this._instance.climate_entity;
+      const result = await fetchHistory(
+        this._hass,
+        [climate],
+        Date.parse(cycle.start_time) - margin,
+        Date.parse(cycle.end_time) + margin,
+      );
+      points = curvePoints(parseHistory(result, climate));
+    } catch (_err) {
+      points = [];
+    }
+    if (this._dialog?.id === id) {
+      this._dialog = { id, points, loading: false };
+      this._renderDetails();
+    }
+  }
+
+  _cycleById(id) {
+    return (this._data.cycles?.cycles || []).find((c) => c.id === id);
+  }
+
+  // ---------------------------------------------------------------- rendering
+
+  _render() {
+    if (!this._root) return;
+    const t = this._t;
+    const instance = this._instance;
+    let body;
+    if (!this._data.loaded) body = `<p class="muted">${esc(t("msg.loading"))}</p>`;
+    else if (this._data.error) body = `<p>${esc(t("msg.error", { error: this._data.error }))}</p>`;
+    else if (!instance) body = `<p>${esc(t("msg.no_instance"))}</p>`;
+    else if (!instance.loaded) body = `<p>${esc(t("msg.not_loaded"))}</p>`;
+    else body = this._renderSections();
+    const name = instance?.name || t("card.name");
+    this._root.innerHTML = `<div class="header"><h1>${esc(name)}</h1>${this._renderStateChip()}</div>${body}`;
+  }
+
+  _renderStateChip() {
+    const instance = this._instance;
+    if (!instance?.loaded) return "";
+    const switchState = this._state("enabled_switch")?.state;
+    const enabled = switchState === undefined ? instance.enabled : switchState === "on";
+    const state = deriveState({
+      enabled,
+      anticipatedStart: this._state("anticipated_start_time")?.state,
+      nextSlot: this._state("next_schedule_time")?.state,
+      now: Date.now(),
+    });
+    return `<span class="chip ${state}">${esc(this._t(`state.${state}`))}</span>`;
+  }
+
+  _renderSections() {
+    const c = this._config;
+    return [
+      c.show_status ? this._renderStatus() : "",
+      c.show_timeline ? this._renderTimeline() : "",
+      c.show_slopes ? this._renderSlopes() : "",
+      c.show_cycles ? this._renderCycles() : "",
+      this._renderFooter(),
+    ].join("");
+  }
+
+  _tile(label, value, sub = "") {
+    return `<div class="tile"><div class="label">${esc(label)}</div>
+      <div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>`;
+  }
+
+  _renderStatus() {
+    const t = this._t;
+    const { _lang: lang, _tz: tz } = this;
+    const anticipated = this._state("anticipated_start_time");
+    const attrs = anticipated?.attributes || {};
+    const nextSlot = this._state("next_schedule_time")?.state;
+    const contextual = this._state("contextual_slope");
+    const hour = contextual?.attributes?.scheduled_hour;
+    const last = lastCycle(this._data.cycles?.cycles || []);
+    const globalLhs = this._data.slopes?.global_lhs ?? this._state("global_slope")?.state;
+    const deadTime = this._state("dead_time")?.state;
+    const confidence = this._state("confidence")?.state;
+    const contextualValue = Number.isFinite(Number(contextual?.state))
+      ? fmtSlope(contextual.state, lang)
+      : "–";
+    const tiles = [
+      this._tile(t("tile.next_slot"), fmtWhen(nextSlot, lang, tz), fmtTemp(attrs.next_target_temperature, lang)),
+      this._tile(
+        t("tile.anticipated_start"),
+        fmtWhen(anticipated?.state, lang, tz),
+        Number.isFinite(attrs.anticipation_minutes)
+          ? t("tile.anticipation", { duration: fmtDuration(attrs.anticipation_minutes) })
+          : "",
+      ),
+      this._tile(t("tile.global_slope"), fmtSlope(globalLhs, lang)),
+      this._tile(
+        t("tile.contextual_slope", { hour: hour && hour !== "–" ? hour : "–" }),
+        contextualValue,
+        contextualValue === "–" ? t("tile.contextual_fallback") : "",
+      ),
+      this._tile(t("tile.confidence"), fmtPercent(confidence, lang)),
+      this._tile(t("tile.dead_time"), fmtDuration(deadTime)),
+      this._tile(
+        t("tile.last_cycle"),
+        last ? fmtWhen(last.start_time, lang, tz) : "–",
+        last ? `${fmtSlope(last.heating_slope, lang)} · ${t(`reason.${last.learning.reason}`)}` : "",
+      ),
+    ];
+    const notices = [];
+    const preheat = this._data.preheats?.[0];
+    if (preheat) {
+      const action = preheat.applied.preset || fmtTemp(preheat.applied.temperature, lang);
+      notices.push(t("status.driving", { time: fmtTime(preheat.slot_time, lang, tz), action }));
+    }
+    if (attrs.scheduler_blocked) {
+      notices.push(t("status.blocked", { entities: (attrs.blocked_schedulers || []).join(", ") }));
+    }
+    return `<section><h2>${esc(t("section.status"))}</h2><div class="tiles">${tiles.join("")}</div>
+      ${notices.map((n) => `<div class="notice muted">${esc(n)}</div>`).join("")}</section>`;
+  }
+
+  _chartWidth() {
+    return Math.max(280, (this._width || 600) - 32);
+  }
+
+  _renderTimeline() {
+    const t = this._t;
+    const days = this._config.days;
+    const buttons = [1, 3, 7]
+      .map(
+        (d) =>
+          `<button data-action="days" data-days="${d}" aria-pressed="${d === days}">${esc(t(`period.${d}`))}</button>`,
+      )
+      .join("");
+    const header = `<h2><span class="grow">${esc(t("section.timeline"))}</span><span class="segmented">${buttons}</span></h2>`;
+    const history = this._data.history;
+    if (!history) return `<section>${header}<p class="muted">${esc(t("msg.loading"))}</p></section>`;
+    const now = Date.now();
+    const anticipations = withCurrentAnticipation(
+      history.anticipations,
+      this._state("anticipated_start_time"),
+    );
+    const nextSlot = anticipations.map((a) => a.slot).find((s) => s > now);
+    const end = Math.max(now + FUTURE_HOURS * HOUR_MS, nextSlot ? nextSlot + HOUR_MS : 0);
+    const { _lang: lang, _tz: tz } = this;
+    const cycles = cycleBands(this._data.cycles?.cycles || []).map((band, i) => ({
+      ...band,
+      title: this._cycleTitle(this._data.cycles.cycles[i]),
+    }));
+    const chart = timelineSvg({
+      width: this._chartWidth(),
+      start: history.start,
+      end: Math.min(end, now + 24 * HOUR_MS),
+      now,
+      room: history.climate.room,
+      setpoint: history.climate.setpoint,
+      cycles,
+      anticipations: anticipations.map((a) => ({
+        ...a,
+        title: `${fmtTime(a.start, lang, tz)} → ${fmtDateTime(a.slot, lang, tz)} · ${fmtTemp(a.target, lang)}`,
+      })),
+      lang,
+      timeZone: tz,
+    });
+    const empty = history.climate.room.length
+      ? ""
+      : `<p class="muted small">${esc(t("timeline.no_history"))}</p>`;
+    const legend = [
+      ["line", "legend.room"],
+      ["dash", "legend.setpoint"],
+      ["slot", "legend.slot"],
+      ["anticipation", "legend.anticipation"],
+      ["used", "legend.cycle_used"],
+      ["unused", "legend.cycle_unused"],
+      ["now", "legend.now"],
+    ];
+    return `<section>${header}<div class="chart-box">${chart}</div>${empty}${this._legend(legend)}</section>`;
+  }
+
+  _legend(items) {
+    return `<div class="legend">${items
+      .map(([key, label]) => `<span><i class="key ${key}"></i>${esc(this._t(label))}</span>`)
+      .join("")}</div>`;
+  }
+
+  _cycleTitle(cycle) {
+    const { _lang: lang, _tz: tz } = this;
+    return `${fmtDateTime(cycle.start_time, lang, tz)} · ${fmtTemp(cycle.start_temp, lang)} → ${fmtTemp(cycle.end_temp, lang)} · ${fmtSlope(cycle.heating_slope, lang)} · ${this._t(`reason.${cycle.learning.reason}`)}`;
+  }
+
+  _renderSlopes() {
+    const t = this._t;
+    const slopes = this._data.slopes;
+    if (!slopes) return "";
+    const lang = this._lang;
+    const next = toDate(this._state("next_schedule_time")?.state);
+    const highlightHour = next ? contextualHour(next, this._tz) : null;
+    const chart = hourlySvg({
+      width: this._chartWidth(),
+      hours: slopes.hours,
+      globalLhs: slopes.global_lhs,
+      highlightHour,
+      lang,
+      tooltip: (h) =>
+        t("slopes.tooltip", {
+          hour: fmtHour(h.hour, lang),
+          slope: Number.isFinite(h.learned_lhs) ? fmtSlope(h.learned_lhs, lang) : t("legend.global"),
+          used: h.learnable_cycles,
+          cycles: h.cycles,
+        }),
+    });
+    const none = slopes.hours.some((h) => Number.isFinite(h.learned_lhs))
+      ? ""
+      : `<p class="muted small">${esc(t("slopes.none", { slope: fmtSlope(slopes.global_lhs, lang) }))}</p>`;
+    const legend = [
+      ["bar", "legend.learned"],
+      ["rejected", "legend.rejected"],
+      ["global", "legend.global"],
+      ["next", "legend.next_hour"],
+    ];
+    return `<section><h2>${esc(t("section.slopes"))}</h2><div class="chart-box">${chart}</div>${none}${this._legend(legend)}</section>`;
+  }
+
+  _renderCycles() {
+    const t = this._t;
+    const data = this._data.cycles;
+    if (!data) return "";
+    const header = `<h2><span class="grow">${esc(t("section.cycles"))}</span>
+      <span class="muted small">${esc(t("cycles.summary", data.summary))}</span></h2>`;
+    if (!data.cycles.length) {
+      return `<section>${header}<p class="muted">${esc(t("cycles.empty"))}</p></section>`;
+    }
+    const filters = ["all", "unused", "outdated"]
+      .filter((f) => f !== "outdated" || data.summary.outdated > 0)
+      .map(
+        (f) =>
+          `<button data-action="filter" data-filter="${f}" aria-pressed="${f === this._filter}">${esc(t(`filter.${f}`))}</button>`,
+      )
+      .join("");
+    const cycles = newestFirst(filterCycles(data.cycles, this._filter));
+    const page = cycles.slice(0, this._shown);
+    const narrow = (this._width || 0) < NARROW_WIDTH;
+    const list = narrow ? this._renderCycleList(page) : this._renderCycleTable(page);
+    const more =
+      cycles.length > page.length
+        ? `<div class="more"><button class="link" data-action="more">+ ${cycles.length - page.length}</button></div>`
+        : "";
+    return `<section>${header}${this._renderOutdatedBanner(data.cycles)}
+      <div class="segmented" style="margin-bottom:8px">${filters}</div>${list}${more}
+      <p class="muted small">${esc(t("cycles.retention", { days: data.retention_days }))}</p></section>`;
+  }
+
+  _missingText(fields) {
+    return fields.map((f) => this._t(`missing.${f}`)).join(", ");
+  }
+
+  _renderOutdatedBanner(cycles) {
+    const t = this._t;
+    const summary = outdatedSummary(cycles);
+    const disabled = this._busy ? " disabled" : "";
+    const parts = [];
+    if (summary.pending.length) {
+      const count = summary.pending.length;
+      const button = this._isAdmin
+        ? `<button class="action primary" data-action="exclude-outdated"${disabled}>${esc(t("outdated.exclude", { count }))}</button>`
+        : `<span class="muted small">${esc(t("msg.admin_only"))}</span>`;
+      parts.push(`<div class="banner"><strong>${esc(t("outdated.title", { count }))}</strong>
+        <p>${esc(t("outdated.text", { fields: this._missingText(summary.missing) }))}</p>${button}</div>`);
+    }
+    if (summary.excludedForFormat.length) {
+      const button = this._isAdmin
+        ? `<button class="link" data-action="include-outdated"${disabled}>${esc(t("outdated.include"))}</button>`
+        : "";
+      parts.push(`<div class="banner info"><p>${esc(t("outdated.excluded", { count: summary.excludedForFormat.length }))}</p>${button}</div>`);
+    }
+    return parts.join("");
+  }
+
+  _statusCell(cycle) {
+    const t = this._t;
+    const badge = cycle.outdated_format
+      ? `<span class="badge" title="${esc(t("badge.outdated_title", { fields: this._missingText(cycle.missing_information) }))}">${esc(t("badge.outdated"))}</span>`
+      : "";
+    return `<span class="status"><i class="dot${cycle.learning.used ? " used" : ""}"></i>${esc(t(`reason.${cycle.learning.reason}`))}</span>${badge}`;
+  }
+
+  _renderCycleTable(cycles) {
+    const t = this._t;
+    const { _lang: lang, _tz: tz } = this;
+    const head = [
+      ["col.start", ""],
+      ["col.duration", "num"],
+      ["col.temps", "num"],
+      ["col.target", "num"],
+      ["col.slope", "num"],
+      ["col.dead_time", "num"],
+      ["col.outdoor", "num"],
+      ["col.learning", ""],
+    ]
+      .map(([key, cls]) => `<th class="${cls}">${esc(t(key))}</th>`)
+      .join("");
+    const rows = cycles
+      .map(
+        (c) => `<tr class="row${c.learning.used ? "" : " not-used"}" data-action="open" data-id="${esc(c.id)}">
+          <td>${esc(fmtDateTime(c.start_time, lang, tz))}</td>
+          <td class="num">${esc(fmtDuration(c.duration_minutes))}</td>
+          <td class="num">${esc(fmtNumber(c.start_temp, 1, lang))} → ${esc(fmtTemp(c.end_temp, lang))}</td>
+          <td class="num">${esc(fmtTemp(c.target_temp, lang))}</td>
+          <td class="num">${esc(fmtSlope(c.heating_slope, lang))}</td>
+          <td class="num">${esc(fmtDuration(c.dead_time_minutes))}</td>
+          <td class="num">${esc(fmtTemp(c.avg_outdoor_temp, lang))}</td>
+          <td>${this._statusCell(c)}</td></tr>`,
+      )
+      .join("");
+    return `<table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  _renderCycleList(cycles) {
+    const { _lang: lang, _tz: tz } = this;
+    const items = cycles
+      .map(
+        (c) => `<li class="row" data-action="open" data-id="${esc(c.id)}">
+          <div class="line1"><span>${esc(fmtDateTime(c.start_time, lang, tz))}</span>
+            <strong>${esc(fmtSlope(c.heating_slope, lang))}</strong></div>
+          <div class="line2">${esc(fmtNumber(c.start_temp, 1, lang))} → ${esc(fmtTemp(c.end_temp, lang))} · ${esc(fmtDuration(c.duration_minutes))}</div>
+          <div class="line2">${this._statusCell(c)}</div></li>`,
+      )
+      .join("");
+    return `<ul class="cycles">${items}</ul>`;
+  }
+
+  _renderFooter() {
+    const t = this._t;
+    const reset = this._isAdmin
+      ? `<button class="action danger" data-action="reset">${esc(t("action.reset"))}</button>`
+      : "";
+    return `<div class="footer"><span class="muted small">${esc(t("msg.config_hint"))}</span>${reset}</div>`;
+  }
+
+  _yesNo(value) {
+    if (value === true) return this._t("value.yes");
+    if (value === false) return this._t("value.no");
+    return this._t("value.not_recorded");
+  }
+
+  _renderDetails() {
+    if (!this._dialog) return;
+    const t = this._t;
+    const { _lang: lang, _tz: tz } = this;
+    const cycle = this._cycleById(this._dialog.id);
+    if (!cycle) {
+      this._details.innerHTML = `<div class="content"><p>${esc(t("msg.loading"))}</p></div>`;
+      return;
+    }
+    const hour = this._data.slopes?.hours?.[cycle.contextual_hour];
+    const outdated = cycle.outdated_format;
+    const notRecorded = (value, text) => (value === null && outdated ? t("value.not_recorded") : text);
+    const values = [
+      ["field.start", fmtDateTime(cycle.start_time, lang, tz)],
+      ["field.end", fmtDateTime(cycle.end_time, lang, tz)],
+      ["field.duration", fmtDuration(cycle.duration_minutes)],
+      ["field.start_temp", fmtTemp(cycle.start_temp, lang)],
+      ["field.end_temp", fmtTemp(cycle.end_temp, lang)],
+      ["field.target", fmtTemp(cycle.target_temp, lang)],
+      ["field.delta", fmtTemp(cycle.temp_delta, lang, 2)],
+      ["field.slope", fmtSlope(cycle.heating_slope, lang)],
+      ["field.dead_time", fmtDuration(cycle.dead_time_minutes)],
+      ["field.dead_time_end_temp", notRecorded(cycle.dead_time_end_temp, fmtTemp(cycle.dead_time_end_temp, lang, 2))],
+      ["field.outdoor", fmtTemp(cycle.avg_outdoor_temp, lang)],
+      ["field.disturbed", this._yesNo(cycle.disturbed)],
+      ["field.heating_phase", this._yesNo(cycle.heating_phase_observed)],
+      ["field.slot", notRecorded(cycle.scheduled_slot_time, cycle.scheduled_slot_time ? fmtTime(cycle.scheduled_slot_time, lang, tz) : t("value.none"))],
+      ["field.plateau", notRecorded(cycle.plateau_start_time, cycle.plateau_start_time ? `${fmtTime(cycle.plateau_start_time, lang, tz)} · ${fmtTemp(cycle.plateau_start_temp, lang)}` : t("value.none"))],
+      ["field.hour", fmtHour(cycle.contextual_hour, lang)],
+      ["field.hour_slope", hour && Number.isFinite(hour.learned_lhs) ? fmtSlope(hour.learned_lhs, lang) : `${t("legend.global")} (${fmtSlope(this._data.slopes?.global_lhs, lang)})`],
+      ["field.learning", t(`reason.${cycle.learning.reason}`)],
+    ]
+      .map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`)
+      .join("");
+    const { points, loading } = this._dialog;
+    const curve = cycleCurveSvg({
+      width: Math.min(680, (window.innerWidth || 720) - 60),
+      cycle,
+      points: points || [],
+      lang,
+      timeZone: tz,
+    });
+    const curveNote = loading
+      ? t("details.curve_loading")
+      : points?.length
+        ? ""
+        : t("details.no_curve");
+    const notes = [t(`details.explain.${cycle.learning.reason}`, { hour: fmtHour(cycle.contextual_hour, lang) })];
+    if (outdated) notes.push(t("details.outdated", { fields: this._missingText(cycle.missing_information) }));
+    if (cycle.exclusion_reason === "outdated_format") notes.push(t("details.excluded_outdated"));
+    const toggle = !this._isAdmin
+      ? `<span class="muted small">${esc(t("msg.admin_only"))}</span>`
+      : cycle.excluded
+        ? `<button class="action" data-action="include" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.include"))}</button>`
+        : `<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
+    this._details.innerHTML = `<div class="content">
+        <h3>${esc(t("details.title", { date: fmtDateTime(cycle.start_time, lang, tz) }))}</h3>
+        <div class="chart-box">${curve}</div>
+        ${curveNote ? `<p class="muted small">${esc(curveNote)}</p>` : ""}
+        ${this._legend([["line", "legend.room"], ["deadtime", "legend.dead_time"], ["fitted", "legend.fitted"], ["dash", "legend.target"]])}
+        ${notes.map((n) => `<p class="explain">${esc(n)}</p>`).join("")}
+        <dl class="values">${values}</dl></div>
+      <div class="actions">${toggle}
+        <button class="action" data-action="close-dialog">${esc(t("action.close"))}</button></div>`;
+  }
+}
+
+if (!customElements.get(CARD_TYPE)) {
+  customElements.define(CARD_TYPE, IntelligentHeatingPilotCard);
+  window.customCards = window.customCards || [];
+  const t = translator(navigator.language);
+  window.customCards.push({
+    type: CARD_TYPE,
+    name: t("card.name"),
+    description: t("card.description"),
+    preview: false,
+    documentationURL:
+      "https://github.com/RastaChaum/Intelligent-Heating-Pilot/blob/main/docs/users/CARD.md",
+  });
+}
