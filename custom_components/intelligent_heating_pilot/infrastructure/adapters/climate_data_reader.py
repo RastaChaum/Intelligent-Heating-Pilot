@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ...domain.interfaces.climate_data_reader_interface import IClimateDataReader
 from ...domain.interfaces.historical_data_adapter_interface import IHistoricalDataAdapter
+from ...domain.services.arrival_measurement import climate_reports_disturbance
 from ...domain.value_objects import (
     HistoricalDataKey,
     HistoricalDataSet,
@@ -190,6 +191,27 @@ class HAClimateDataReader(IClimateDataReader, IHistoricalDataAdapter):
             preset=str(preset) if preset is not None else None,
             temperature=temperature,
             available_presets=tuple(str(p) for p in state.attributes.get("preset_modes") or ()),
+        )
+
+    def is_heating_disturbed(self) -> bool:
+        """Tell whether the climate shows load shedding, safety mode or an open window now.
+
+        Reads the visible preset and HVAC mode, and VTherm's requested HVAC mode; the domain
+        decides what they mean.
+
+        Returns:
+            ``True`` while a disturbance shows; ``False`` when the climate is unavailable.
+        """
+        state = self._hass.states.get(self._climate_entity_id)
+        if state is None or state.state in _UNAVAILABLE_STATES:
+            return False
+        requested = get_climate_attribute(state, ATTR_REQUESTED_STATE)
+        requested_mode = requested.get("hvac_mode") if isinstance(requested, dict) else None
+        preset = state.attributes.get("preset_mode")
+        return climate_reports_disturbance(
+            visible_hvac_mode=state.state,
+            visible_preset=str(preset) if preset is not None else None,
+            requested_hvac_mode=str(requested_mode) if requested_mode is not None else None,
         )
 
     async def wait_for_state_change(self, timeout_seconds: float) -> bool:

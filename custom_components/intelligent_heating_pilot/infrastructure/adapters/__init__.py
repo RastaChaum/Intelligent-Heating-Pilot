@@ -13,6 +13,7 @@ from .environment_reader import HAEnvironmentReader
 from .hacs_run_action_actuator import HacsRunActionActuator
 from .heating_cycle_storage import HAHeatingCycleStorage
 from .lhs_storage import HALhsStorage
+from .preheat_arrival_storage import HAPreheatArrivalStorage
 from .preheat_record_storage import HAPreheatRecordStorage
 from .scheduler_ownership_resolver import HASchedulerOwnershipResolver
 from .scheduler_reader import HASchedulerReader
@@ -27,6 +28,7 @@ __all__ = [
     "HAEnvironmentReader",
     "HAContextReader",
     "HALhsStorage",
+    "HAPreheatArrivalStorage",
     "HAPreheatRecordStorage",
     "HASchedulerOwnershipResolver",
     "HacsRunActionActuator",

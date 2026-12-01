@@ -9,6 +9,7 @@ from ..constants import (
     ARRIVAL_OBSERVATION_AFTER_SLOT_MINUTES,
     ARRIVAL_SENSOR_STEP_C,
     ARRIVAL_TOLERANCE_MINUTES,
+    DISTURBANCE_PRESETS,
     TEMP_FLOAT_TOLERANCE_C,
 )
 from ..value_objects.preheat_arrival import (
@@ -19,6 +20,33 @@ from ..value_objects.preheat_arrival import (
 
 _SECONDS_PER_MINUTE = 60.0
 _MINUTES_PER_HOUR = 60.0
+_HVAC_OFF = "off"
+
+
+def climate_reports_disturbance(
+    visible_hvac_mode: str, visible_preset: str | None, requested_hvac_mode: str | None
+) -> bool:
+    """Tell whether a climate's visible state shows it cannot heat as asked.
+
+    VTherm shows load shedding and safety mode as presets, and turns itself off while a
+    window is open although its requested mode stays on. The cycle extraction uses the same
+    presets (#255).
+
+    Args:
+        visible_hvac_mode: The HVAC mode the climate shows.
+        visible_preset: The preset the climate shows, if any.
+        requested_hvac_mode: The HVAC mode a user or scheduler asked for, when published.
+
+    Returns:
+        True while such a disturbance shows.
+    """
+    if visible_preset in DISTURBANCE_PRESETS:
+        return True
+    return (
+        visible_hvac_mode == _HVAC_OFF
+        and requested_hvac_mode is not None
+        and requested_hvac_mode != _HVAC_OFF
+    )
 
 
 class ArrivalMeasurementService:

@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN
 from ..domain.services.cycle_exclusion_policy import exclusion_key
 from ..domain.value_objects.heating import HeatingCycle
+from ..domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ..domain.value_objects.preheat_record import PreheatRecord
 from .adapters.central_entry import is_central_entry
 
@@ -190,10 +191,20 @@ async def ws_get_preheats(
     msg: dict[str, Any],
     coordinator: HeatingApplication,
 ) -> None:
-    """Return the preheat IHP is driving, if any."""
-    assert coordinator.learning_insights is not None
-    records = await coordinator.learning_insights.get_preheat_records()
-    connection.send_result(msg["id"], {"preheats": [serialize_preheat(r) for r in records]})
+    """Return the preheat IHP is driving, if any, and the arrivals of past ones (#301)."""
+    insights = coordinator.learning_insights
+    assert insights is not None
+    records = await insights.get_preheat_records()
+    outcomes = await insights.get_preheat_outcomes()
+    confidence = await insights.get_prediction_confidence()
+    connection.send_result(
+        msg["id"],
+        {
+            "preheats": [serialize_preheat(r) for r in records],
+            "outcomes": [serialize_outcome(o) for o in outcomes],
+            "confidence": serialize_confidence(confidence),
+        },
+    )
 
 
 @websocket_api.websocket_command(SET_EXCLUDED_SCHEMA)
@@ -344,3 +355,28 @@ def serialize_preheat(record: PreheatRecord) -> dict[str, Any]:
         "claimed": record.claimed,
         "hold_until": _iso(record.hold_until),
     }
+
+
+def serialize_outcome(outcome: PreheatOutcome) -> dict[str, Any]:
+    """Translate a measured driven preheat into JSON."""
+    return {
+        "slot_time": _iso(outcome.slot_time),
+        "scheduler_entity": outcome.scheduler_entity,
+        "started_at": _iso(outcome.started_at),
+        "target_temp": outcome.target_temp,
+        "error_minutes": _rounded(outcome.error_minutes, 1),
+        "reached": outcome.reached,
+        "gap_at_slot": outcome.gap_at_slot_c,
+        "slope": _rounded(outcome.slope),
+        "tolerance_minutes": outcome.tolerance_minutes,
+        "within_tolerance": outcome.within_tolerance,
+        "counts": outcome.counts,
+        "exclusion_reason": outcome.exclusion.value if outcome.exclusion else None,
+    }
+
+
+def serialize_confidence(confidence: PredictionConfidence | None) -> dict[str, Any] | None:
+    """Translate the prediction confidence into JSON; None without a tracker."""
+    if confidence is None:
+        return None
+    return {"confidence": _rounded(confidence.confidence), **confidence.as_attributes()}
