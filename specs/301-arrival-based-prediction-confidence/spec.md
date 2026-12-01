@@ -45,11 +45,18 @@ that has nothing to measure yet is unknown, not high.
   being measured: its slot is unchanged. A preheat during which a user changed the thermostat
   before the room arrived, or the thermostat reported load shedding, safety mode or an open
   window, is recorded but flagged and left out of the confidence.
-- Q: How is the percentage computed? → A: The weighted share of measured preheats whose error
-  stays within the tolerance, weighted by age with a half-life of 7 days, then scaled down
-  while fewer than 5 preheats are measured (1 preheat: at most 20 %).
+- Q: How is the percentage computed? → A: Each measured preheat scores on a bell curve of its
+  error, `0.5 ** (error / half_width) ** 2`: 100 % on the slot, 50 % at the half-width. The
+  mean score is weighted by age with a half-life of 7 days, then scaled down while fewer than
+  5 preheats are measured (1 preheat: at most 20 %). A step at ±15 min scored 14 min like a
+  perfect arrival and 16 min like three hours (maintainer, 2026-12-01).
+- Q: Which half-width, and is it symmetric? → A: 30 min, slightly asymmetric: the punished
+  side is narrower by 1.25 (24 min), the other wider (37.5 min). Comfort first punishes
+  lateness; an `ECONOMY` priority, ready in the domain for a future economy mode, punishes
+  earliness instead (maintainer, 2026-12-01).
 - Q: Which tolerance? → A: ±15 min, widened per preheat to the time one sensor step (0.1 °C)
   takes at the slope in effect: a room heating at 0.3 °C/h cannot be judged closer than 20 min.
+  The bell's half-width grows in proportion; `within_tolerance_count` is kept for information.
 - Q: Which window? → A: Every measured preheat kept, for the data retention period of the
   device (30 days by default). Older ones are pruned when a new one is recorded.
 - Q: What does the sensor show with nothing measured? → A: `unknown`, with
@@ -237,8 +244,10 @@ for formatting early, late, not reached and left out.
   change before arrival or a reported disturbance.
 - **FR-006**: System MUST persist the observation in progress and the measured preheats across
   restart and reload, pruned to the device's data retention period.
-- **FR-007**: System MUST compute the confidence as the age-weighted share of counted preheats
-  within the tolerance, scaled by the count below the minimum, and report unknown without any.
+- **FR-007**: System MUST compute the confidence as the age-weighted mean of each counted
+  preheat's score on an asymmetric bell of its error, scaled by the count below the minimum,
+  and report unknown without any. The punished side MUST follow a priority (comfort: lateness;
+  economy: earliness), comfort by default.
 - **FR-008**: System MUST expose the counts and the median, mean and mean absolute errors as
   attributes of the Prediction Confidence sensor, and return the confidence from the
   `calculate_anticipated_start_time` service as before.

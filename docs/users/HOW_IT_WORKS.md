@@ -322,7 +322,7 @@ A room that needs more than 6 hours to reach its target starts 6 hours before it
 
 ## 📈 Confidence Levels
 
-The **Prediction Confidence** sensor says how often the preheats IHP drove got the room to its target **on time**. It is measured, not guessed from the slope: IHP checks, after each preheat, when the room actually arrived compared with the slot. The `calculate_anticipated_start_time` service returns the same value.
+The **Prediction Confidence** sensor says how close to the slot the preheats IHP drove got the room to its target. It is measured, not guessed from the slope: IHP checks, after each preheat, when the room actually arrived compared with the slot. The `calculate_anticipated_start_time` service returns the same value.
 
 ### Which Preheats Are Measured?
 
@@ -343,10 +343,20 @@ Only the preheats IHP **drove**: the thermostat took the slot's action at the an
 
 ### How Is the Percentage Calculated?
 
-1. Each measured preheat is **on time** when its error is within **±15 minutes**. A slow room gets the time one sensor step takes at its slope instead, when longer (0.1 °C at 0.3 °C/h is 20 minutes): a sensor cannot tell it closer.
-2. The confidence is the share of on-time preheats, **recent ones weighing more** (a preheat counts half as much every 7 days).
-3. Below **5 measured preheats**, the share is scaled down: one preheat on time gives 20 %, not 100 %.
-4. With **no** measured preheat, the sensor is **unknown**: IHP has nothing to judge itself on yet.
+1. Each measured preheat gets a **score on a bell curve** of its arrival error: 100 % on the slot, 50 % at the half-width, almost 0 % beyond twice it. Every minute gained counts: there is no threshold where 14 minutes is perfect and 16 minutes is a failure.
+2. The bell is centred on **30 minutes** but slightly **asymmetric**: arriving late leaves the room cold, so lateness costs more. A late room scores 50 % at **24 minutes**, an early one at **37.5 minutes**.
+
+   | Arrival error | Score |
+   |---------------|-------|
+   | on the slot | 100 % |
+   | 15 min early / late | 89 % / 76 % |
+   | 30 min early / late | 64 % / 34 % |
+   | 60 min early / late | 17 % / 1 % |
+
+   A slow room gets a wider bell, in proportion to the time one sensor step (0.1 °C) takes at its slope when that is longer than 15 minutes (20 minutes at 0.3 °C/h): a sensor cannot time it closer.
+3. The confidence is the mean score, **recent preheats weighing more** (a preheat counts half as much every 7 days).
+4. Below **5 measured preheats**, it is scaled down: one preheat right on its slot gives 20 %, not 100 %.
+5. With **no** measured preheat, the sensor is **unknown**: IHP has nothing to judge itself on yet.
 
 Preheats are kept as long as heating cycles (the **Data Retention** setting, 30 days by default). A **learning reset** forgets them: they judged what was learned before.
 
@@ -355,12 +365,13 @@ Preheats are kept as long as heating cycles (the **Data Retention** setting, 30 
 | Attribute | Meaning |
 |-----------|---------|
 | `preheats_count` | Measured preheats that count |
-| `within_tolerance_count` | Those that arrived on time |
+| `within_tolerance_count` | Those that arrived within ±15 minutes (for information) |
 | `median_error_minutes` | Typical error: robust to one odd morning |
 | `mean_error_minutes` | Average error: a **systematic bias** shows here (always late > 0, always early < 0) |
 | `mean_absolute_error_minutes` | Average size of the error, early or late |
 | `last_error_minutes` | Error of the latest counted preheat |
 | `tolerance_minutes` | Nominal tolerance (15) |
+| `priority` | Which miss costs more: `comfort` (lateness, today's only mode) |
 
 **What this means:**
 - A confidence that rises over the days means IHP is learning your room
@@ -636,7 +647,7 @@ Then check Home Assistant logs for detailed calculations and decision-making.
 | **Heating Cycle** | A period from when heating starts until it stops |
 | **Cycle Detection** | Rules that identify when heating cycles begin and end |
 | **Anticipated Start Time** | When to trigger heating to reach target on time |
-| **Confidence** | How often the preheats IHP drove reached their target on time (±15 min) |
+| **Confidence** | How close to their slot the preheats IHP drove reached their target, lateness costing more |
 | **Environmental Adjustments** | Tweaks for indoor humidity and solar gain |
 
 ---

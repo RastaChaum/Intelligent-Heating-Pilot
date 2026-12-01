@@ -88,8 +88,10 @@ scheduler), the next slot and the room temperature. It needs no hook in the actu
 - once the slot has passed and the room arrived, or 60 minutes after the slot, the pure
   `ArrivalMeasurementService` turns it into a `PreheatOutcome`.
 
-`PredictionConfidenceService` derives the `PredictionConfidence` from the outcomes (age-weighted
-share within tolerance, scaled below five preheats). `IPreheatArrivalStore` keeps the
+`PredictionConfidenceService` derives the `PredictionConfidence` from the outcomes: each
+arrival scores on an asymmetric bell (50 % at 30 minutes divided or multiplied by 1.25), the
+side punished harder set by `ArrivalPriority` (comfort today: lateness; economy later:
+earliness); the age-weighted mean score is scaled below five preheats. `IPreheatArrivalStore` keeps the
 observation and the outcomes across restarts; the confidence travels in the existing
 anticipation event, and the WebSocket `preheats` command returns the outcomes.
 
