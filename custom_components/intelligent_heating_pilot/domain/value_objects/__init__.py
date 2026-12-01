@@ -16,6 +16,13 @@ from .heating import HeatingAction, HeatingCycle, HeatingDecision, TariffPeriodD
 from .heating_cycle_cache_data import HeatingCycleCacheData
 from .historical_data import HistoricalDataKey, HistoricalDataSet, HistoricalMeasurement
 from .prediction_result import PredictionResult
+from .preheat_arrival import (
+    ArrivalExclusionReason,
+    ArrivalObservation,
+    PredictionConfidence,
+    PreheatOutcome,
+    TemperatureReading,
+)
 from .preheat_record import PreheatRecord
 from .preheat_recovery import PreheatRecovery, RecoveryOutcome
 from .recording_extraction_task import ExtractionTaskState, RecordingExtractionTask
@@ -52,6 +59,11 @@ __all__ = [
     "WakeUpReading",
     "WakeUpSourceConfig",
     "PredictionResult",
+    "ArrivalExclusionReason",
+    "ArrivalObservation",
+    "PredictionConfidence",
+    "PreheatOutcome",
+    "TemperatureReading",
     "HeatingDecision",
     "HeatingAction",
     "HeatingCycle",
