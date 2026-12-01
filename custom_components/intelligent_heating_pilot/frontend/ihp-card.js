@@ -18,6 +18,7 @@ import {
 import { cycleCurveSvg, hourlySvg, timelineSvg } from "./ihp-charts.js";
 import {
   anticipationsFromHistory,
+  arrivalSummary,
   climateSeries,
   contextualHour,
   curvePoints,
@@ -228,7 +229,13 @@ class IntelligentHeatingPilotCard extends HTMLElement {
           getPreheats(this._hass, id),
           this._loadHistory(instance),
         ]);
-        Object.assign(this._data, { cycles, slopes, preheats: preheats.preheats, history });
+        Object.assign(this._data, {
+          cycles,
+          slopes,
+          preheats: preheats.preheats,
+          outcomes: preheats.outcomes || [],
+          history,
+        });
       }
       this._data.error = null;
       this._watchedChanged();
@@ -464,7 +471,8 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const last = lastCycle(this._data.cycles?.cycles || []);
     const globalLhs = this._data.slopes?.global_lhs ?? this._state("global_slope")?.state;
     const deadTime = this._state("dead_time")?.state;
-    const confidence = this._state("confidence")?.state;
+    const confidenceState = this._state("confidence");
+    const confidence = confidenceState?.state;
     const contextualValue = Number.isFinite(Number(contextual?.state))
       ? fmtSlope(contextual.state, lang)
       : "–";
@@ -483,7 +491,12 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         contextualValue,
         contextualValue === "–" ? t("tile.contextual_fallback") : "",
       ),
-      this._tile(t("tile.confidence"), fmtPercent(confidence, lang)),
+      this._tile(
+        t("tile.confidence"),
+        fmtPercent(confidence, lang),
+        this._confidenceDetail(confidenceState?.attributes || {}),
+      ),
+      this._lastPreheatTile(),
       this._tile(t("tile.dead_time"), fmtDuration(deadTime)),
       this._tile(
         t("tile.last_cycle"),
@@ -502,6 +515,33 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     }
     return `<section><h2>${esc(t("section.status"))}</h2><div class="tiles">${tiles.join("")}</div>
       ${notices.map((n) => `<div class="notice muted">${esc(n)}</div>`).join("")}</section>`;
+  }
+
+  /** Median arrival error and number of measured preheats under the confidence (#301). */
+  _confidenceDetail(attrs) {
+    const t = this._t;
+    const count = Number(attrs.preheats_count);
+    if (!Number.isFinite(count)) return "";
+    if (count === 0) return t("tile.confidence_none");
+    return t("tile.confidence_detail", {
+      median: fmtDuration(attrs.median_error_minutes),
+      count,
+    });
+  }
+
+  /** How early or late the latest measured preheat arrived (#301). */
+  _lastPreheatTile() {
+    const t = this._t;
+    const outcome = this._data.outcomes?.[0];
+    const summary = arrivalSummary(outcome);
+    if (!summary) return this._tile(t("tile.last_preheat"), "–", t("arrival.none"));
+    const value = t(`arrival.${summary.kind}`, { duration: fmtDuration(summary.minutes) });
+    const when = fmtWhen(outcome.slot_time, this._lang, this._tz);
+    const signed = `${summary.early ? "−" : "+"}${fmtDuration(summary.minutes)}`;
+    let sub = when;
+    if (summary.kind === "left_out") sub = t(`arrival.reason.${summary.reason}`);
+    else if (summary.kind === "on_time") sub = `${when} · ${signed}`;
+    return this._tile(t("tile.last_preheat"), value, sub);
   }
 
   _chartWidth() {

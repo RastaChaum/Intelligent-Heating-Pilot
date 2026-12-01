@@ -155,3 +155,18 @@ export function contextualHour(moment, timeZone = undefined) {
   const pastTheHour = part("minute") * 60 + part("second") + moment.getMilliseconds() / 1000;
   return pastTheHour > 30 * 60 ? (hour + 1) % 24 : hour;
 }
+
+/**
+ * How a measured preheat arrived (#301): "left_out" when it does not count, "not_reached"
+ * when the room was still short of its target an hour after its slot, "on_time" within its
+ * tolerance, else "early" or "late"; with the error in whole minutes, always positive.
+ */
+export function arrivalSummary(outcome) {
+  if (!outcome) return null;
+  const error = Number(outcome.error_minutes);
+  const minutes = Math.round(Math.abs(error));
+  if (!outcome.counts) return { kind: "left_out", minutes, reason: outcome.exclusion_reason };
+  if (!outcome.reached) return { kind: "not_reached", minutes };
+  if (outcome.within_tolerance) return { kind: "on_time", minutes, early: error < 0 };
+  return { kind: error < 0 ? "early" : "late", minutes };
+}
