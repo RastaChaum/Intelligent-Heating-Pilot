@@ -75,6 +75,24 @@ The next deadline IHP anticipates comes from one question on one port, `ISchedul
 
 A source slot's identity is its entity and the local date of its deadline, not the time, so a snooze keeps the record and any claim made by someone else. A deadline that moves, or a closer one, is handed over (`IPreheatActuator.hand_over`) with no restore in between. An optional hold keeps the record after the deadline (`begin_hold`, `end_hold`) until a timer ends it, unless a scheduler slot comes first.
 
+## Prediction Confidence
+
+The confidence is measured, not derived from the slope (#301). Once per anticipation cycle the
+orchestrator hands `TrackPreheatArrivalUseCase` what control and scheduling decided: the slot
+IHP drives (`ControlPreheatingUseCase.get_driven_timeslot`, none for a compute-only
+scheduler), the next slot and the room temperature. It needs no hook in the actuators:
+
+- a newly driven slot starts an `ArrivalObservation`; each changed room temperature is a reading;
+- a slot that is no longer next before its time, or IHP switched off, drops it (cancelled);
+- a user change or a reported disturbance before arrival marks it left out;
+- once the slot has passed and the room arrived, or 60 minutes after the slot, the pure
+  `ArrivalMeasurementService` turns it into a `PreheatOutcome`.
+
+`PredictionConfidenceService` derives the `PredictionConfidence` from the outcomes (age-weighted
+share within tolerance, scaled below five preheats). `IPreheatArrivalStore` keeps the
+observation and the outcomes across restarts; the confidence travels in the existing
+anticipation event, and the WebSocket `preheats` command returns the outcomes.
+
 ## Card and Read Model
 
 The Lovelace card (#329) reads what a device learned through a WebSocket API and changes only

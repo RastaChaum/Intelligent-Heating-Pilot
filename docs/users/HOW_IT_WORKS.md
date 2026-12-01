@@ -322,26 +322,50 @@ A room that needs more than 6 hours to reach its target starts 6 hours before it
 
 ## 📈 Confidence Levels
 
-IHP calculates a **confidence score** (0-100%) for each prediction, shown by the **Prediction Confidence** sensor and returned by the `calculate_anticipated_start_time` service.
+The **Prediction Confidence** sensor says how often the preheats IHP drove got the room to its target **on time**. It is measured, not guessed from the slope: IHP checks, after each preheat, when the room actually arrived compared with the slot. The `calculate_anticipated_start_time` service returns the same value.
 
-### How Is It Calculated?
+### Which Preheats Are Measured?
 
-The confidence only depends on the heating slope used for the prediction and on the indoor humidity sensor. It does **not** count how many heating cycles were learned.
+Only the preheats IHP **drove**: the thermostat took the slot's action at the anticipated start (applied by IHP, or a HACS Scheduler action whose effect IHP confirmed). A scheduler IHP only computes for applies its action at the slot, so the room is late by construction; it is not measured, and its confidence stays unknown.
 
-| Heating slope used | Confidence |
-|--------------------|------------|
-| Above 1.5 °C/h | 90% |
-| Above 0.5 °C/h, up to 1.5 °C/h | 75% |
-| 0.5 °C/h or less | 60% |
-| Indoor humidity available | +5% |
-| Calculation impossible (invalid slope) | 0% |
+### How Is the Arrival Measured?
+
+- IHP follows the room temperature from the start of the preheat. The room **arrives** when it first comes within one sensor step (**0.1 °C**) of its target. The time is interpolated between the readings around that moment, so a sensor that reports only every hour does not add an hour of error.
+- The **arrival error** is the arrival minus the slot time: **negative = early**, **positive = late**.
+- A room still short of its target at the slot is watched for up to **60 minutes** after it, so a late arrival is measured. A room still short after that is counted as at least 60 minutes late (more when its remaining gap, divided by the slope in effect, says so). Errors are capped at 6 hours.
+- The measurement survives a Home Assistant restart.
+
+**Left out of the confidence** (recorded, but not counted):
+- a user changed the thermostat from Home Assistant before the room arrived;
+- the thermostat reported **load shedding**, **safety mode** or an **open window** (a VTherm that turns itself off while still asked to heat) before the room arrived.
+
+**Not recorded at all:** a preheat cancelled before its slot (slot moved or removed, scheduler disabled, IHP switched off). A **postponed** preheat goes on being measured: its slot did not change.
+
+### How Is the Percentage Calculated?
+
+1. Each measured preheat is **on time** when its error is within **±15 minutes**. A slow room gets the time one sensor step takes at its slope instead, when longer (0.1 °C at 0.3 °C/h is 20 minutes): a sensor cannot tell it closer.
+2. The confidence is the share of on-time preheats, **recent ones weighing more** (a preheat counts half as much every 7 days).
+3. Below **5 measured preheats**, the share is scaled down: one preheat on time gives 20 %, not 100 %.
+4. With **no** measured preheat, the sensor is **unknown**: IHP has nothing to judge itself on yet.
+
+Preheats are kept as long as heating cycles (the **Data Retention** setting, 30 days by default). A **learning reset** forgets them: they judged what was learned before.
+
+### Sensor Attributes
+
+| Attribute | Meaning |
+|-----------|---------|
+| `preheats_count` | Measured preheats that count |
+| `within_tolerance_count` | Those that arrived on time |
+| `median_error_minutes` | Typical error: robust to one odd morning |
+| `mean_error_minutes` | Average error: a **systematic bias** shows here (always late > 0, always early < 0) |
+| `mean_absolute_error_minutes` | Average size of the error, early or late |
+| `last_error_minutes` | Error of the latest counted preheat |
+| `tolerance_minutes` | Nominal tolerance (15) |
 
 **What this means:**
-- A slow room (underfloor heating, for instance) always shows a lower confidence, even when its slope is learned from many cycles
-- The default slope of 2.0 °C/h, used before any cycle is learned, shows 90%: a high confidence does not mean that IHP has learned your room
+- A confidence that rises over the days means IHP is learning your room
+- A low confidence with a positive mean error means the preheats start too late: see [Troubleshooting](TROUBLESHOOTING.md#prediction-confidence-is-low-or-unknown)
 - The confidence does not block anything: IHP preheats whatever its value
-
-To judge whether IHP has learned your room, look at the **Global Learned Heating Slope** and **Contextual Learned Heating Slope** sensors instead.
 
 ### First-Time Setup: Default Behavior
 
@@ -612,7 +636,7 @@ Then check Home Assistant logs for detailed calculations and decision-making.
 | **Heating Cycle** | A period from when heating starts until it stops |
 | **Cycle Detection** | Rules that identify when heating cycles begin and end |
 | **Anticipated Start Time** | When to trigger heating to reach target on time |
-| **Confidence** | An indication based on the slope used and the sensors available |
+| **Confidence** | How often the preheats IHP drove reached their target on time (±15 min) |
 | **Environmental Adjustments** | Tweaks for indoor humidity and solar gain |
 
 ---

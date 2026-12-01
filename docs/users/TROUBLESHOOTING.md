@@ -239,7 +239,7 @@ IHP only supports HACS Scheduler and Climate Scheduler switches and native `sche
 **Symptoms:**
 - Global Learned Heating Slope stays at exactly 2.0 °C/h (the default)
 - Anticipated Start Time is 6 hours before the slot (the maximum)
-- Prediction Confidence is 0%
+- Prediction Confidence is unknown for weeks while IHP drives preheats
 
 **Solution:**
 
@@ -476,6 +476,26 @@ A native `schedule.*` helper never makes IHP start the heating: if heating start
   - If different, IHP will naturally vary more
   - Variations in your schedule cause variations in slope
 
+### Prediction Confidence is low or unknown
+
+**Unknown:** no preheat was measured yet. IHP measures only the preheats it drives:
+
+- With a scheduler IHP only computes for (a native schedule without **Drive native schedules**, an unknown scheduler), nothing is measured: the scheduler applies its action at the slot.
+- A preheat cancelled before its slot, or with no room temperature, records nothing.
+- After a learning reset, the measured preheats start over.
+
+**Low:** open the attributes of the Prediction Confidence sensor (or the card's Confidence and Last preheat tiles):
+
+| What you see | Likely cause | What to do |
+|--------------|--------------|------------|
+| `mean_error_minutes` clearly positive (late) | The learned slope is too high or the dead time too short | Check the learned slope and dead time against a recent cycle on the card; exclude disturbed cycles; check the TPI coefficients |
+| `mean_error_minutes` clearly negative (early) | The learned slope is too low or the dead time too long | Same checks; a room that settles below its target learns a low slope (#267) |
+| Median small but mean large | One or two odd mornings | Nothing: recent preheats weigh more and old ones fade |
+| `preheats_count` below 5 | Not enough preheats yet | Wait: the confidence is scaled down until 5 are measured |
+| Many preheats "not counted" on the card | You or an automation change the thermostat during preheats, or load shedding, safety mode or windows | Expected: those preheats say nothing about the prediction |
+
+A room that never comes within 0.1 °C of its target (a thermostat that settles a few tenths below) counts every preheat as at least 60 minutes late. Check the thermostat's regulation first.
+
 ### Nothing seems to be learned
 
 **Symptoms:**
@@ -483,7 +503,7 @@ A native `schedule.*` helper never makes IHP start the heating: if heating start
 - Dead Time stays at the **Initial Dead Time** setting
 - No improvement over many days
 
-Prediction Confidence is not a sign of learning: it only depends on the slope used and on the humidity sensor (see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels)).
+Prediction Confidence is not a sign of learning by itself: it measures how often the preheats IHP drove arrived on time (see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels)).
 
 **Cause:**
 - No heating cycle is detected or kept in the recorder history

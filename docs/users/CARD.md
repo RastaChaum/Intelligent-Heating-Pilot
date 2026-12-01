@@ -41,8 +41,10 @@ width so the cycle table has room. Narrower than about 640 px, the table becomes
 ### Status
 
 The next slot and its target, the anticipated start (and how long before the slot), the
-global slope, the slope learned for the next slot's hour, the prediction confidence, the dead
-time and the last cycle. The chip next to the device name says whether IHP is **waiting**,
+global slope, the slope learned for the next slot's hour, the prediction confidence with the
+typical arrival error and the number of measured preheats, how early or late the **last
+preheat** IHP drove arrived (or why it does not count), the dead time and the last cycle.
+See [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels). The chip next to the device name says whether IHP is **waiting**,
 **preheating** (between the anticipated start and the slot) or **disabled**.
 
 When IHP is driving a slot itself (Climate Scheduler, ha-chauffage, native schedules with
