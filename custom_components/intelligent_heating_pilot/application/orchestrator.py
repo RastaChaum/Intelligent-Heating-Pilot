@@ -11,11 +11,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ..domain.value_objects import CancelReason, RecoveryOutcome
+from ..domain.value_objects import CancelReason, RecoveryOutcome, ScheduledTimeslot
 from .use_cases import (
     CalculateAnticipationUseCase,
     ControlPreheatingUseCase,
     ScheduleAnticipationActionUseCase,
+    TrackPreheatArrivalUseCase,
     UpdateCacheDataUseCase,
 )
 
@@ -43,6 +44,7 @@ class HeatingOrchestrator:
         control_preheating: ControlPreheatingUseCase,
         schedule_anticipation_action: ScheduleAnticipationActionUseCase,
         update_cache: UpdateCacheDataUseCase,
+        track_arrival: TrackPreheatArrivalUseCase | None = None,
     ) -> None:
         """Initialize the orchestrator with use cases.
 
@@ -51,12 +53,15 @@ class HeatingOrchestrator:
             control_preheating: Use case for controlling preheating
             schedule_anticipation_action: Use case for scheduling anticipation actions
             update_cache: Use case for updating cache
+            track_arrival: Measures driven preheats and gives the prediction confidence;
+                without it the confidence is not reported
         """
         _LOGGER.debug("Initializing HeatingOrchestrator")
         self._calculate_anticipation = calculate_anticipation
         self._control_preheating = control_preheating
         self._schedule_anticipation_action = schedule_anticipation_action
         self._update_cache = update_cache
+        self._track_arrival = track_arrival
         # A preheat persisted before a restart is picked up once, at the first recalculation
         self._preheat_recovered = False
 
@@ -82,6 +87,7 @@ class HeatingOrchestrator:
             target_time=target_time,
             target_temp=target_temp,
         )
+        await self._add_confidence(result)
 
         _LOGGER.debug("Exiting calculate_anticipation_only() -> data")
         return result
@@ -125,6 +131,8 @@ class HeatingOrchestrator:
         _LOGGER.debug("Entering HeatingOrchestrator.reset_all_learning_data()")
 
         await self._update_cache.reset_cache(device_id)
+        if self._track_arrival is not None:
+            await self._track_arrival.reset()
 
         _LOGGER.debug("Exiting HeatingOrchestrator.reset_all_learning_data()")
 
@@ -139,9 +147,12 @@ class HeatingOrchestrator:
     def climate_changed_by_user(self) -> None:
         """Tell IHP that a user changed the thermostat's setting.
 
-        A preheat resumed after a restart is then no longer put back: the change is theirs.
+        A preheat resumed after a restart is then no longer put back: the change is theirs, and
+        a preheat not arrived yet is left out of the prediction confidence.
         """
         self._control_preheating.release_resumed_preheat()
+        if self._track_arrival is not None:
+            self._track_arrival.note_user_change()
 
     async def calculate_and_schedule_anticipation(self, ihp_enabled: bool = True) -> dict[str, Any]:
         """Calculate anticipation and handle scheduling based on IHP status.
@@ -180,6 +191,31 @@ class HeatingOrchestrator:
         )
         # A scheduler that cannot answer yet defers the decision: ask again at the next cycle
         self._preheat_recovered = outcome is not RecoveryOutcome.DEFERRED
+
+    async def _follow_arrival(self, anticipation_data: dict[str, Any], ihp_enabled: bool) -> None:
+        """Hand the outcome of this cycle to the arrival measurement (#301)."""
+        if self._track_arrival is None:
+            return
+        next_slot = anticipation_data.get("next_slot")
+        await self._track_arrival.follow(
+            driven_slot=self._control_preheating.get_driven_timeslot(),
+            next_slot_id=(
+                next_slot.timeslot_id
+                if isinstance(next_slot, ScheduledTimeslot)
+                else anticipation_data.get("timeslot_id")
+            ),
+            current_temp=anticipation_data.get("current_temp"),
+            slope=anticipation_data.get("learned_heating_slope"),
+            ihp_enabled=ihp_enabled,
+        )
+
+    async def _add_confidence(self, anticipation_data: dict[str, Any]) -> None:
+        """Add the prediction confidence, measured on past driven preheats, to the data."""
+        if self._track_arrival is None:
+            return
+        confidence = await self._track_arrival.get_confidence()
+        anticipation_data["confidence_level"] = confidence.confidence
+        anticipation_data["prediction_confidence"] = confidence.as_attributes()
 
     async def retry_anticipation_after_blocked_scheduler(self, blocked_entity_id: str) -> None:
         """Re-enter the anticipation cycle, excluding a scheduler just confirmed blocked.
@@ -260,6 +296,9 @@ class HeatingOrchestrator:
         anticipation_data["blocked_schedulers"] = blocked
         if anticipation_data["scheduler_blocked"]:
             _LOGGER.warning("All configured schedulers are blocked this cycle: %s", blocked)
+
+        await self._follow_arrival(anticipation_data, ihp_enabled)
+        await self._add_confidence(anticipation_data)
 
         _LOGGER.debug("Exiting HeatingOrchestrator._run_anticipation_cycle() -> data")
         return anticipation_data

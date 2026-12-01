@@ -16,6 +16,7 @@ import {
 } from "../../custom_components/intelligent_heating_pilot/frontend/ihp-charts.js";
 import {
   anticipationsFromHistory,
+  arrivalSummary,
   climateSeries,
   contextualHour,
   deriveState,
@@ -228,4 +229,24 @@ test("cycle curve falls back to the stored values without recorder points", () =
   assert.match(svg, /class="room stored"/);
   assert.match(svg, /class="deadtime"/);
   assert.match(svg, /class="fitted"/);
+});
+
+test("arrivalSummary tells how a measured preheat arrived (#301)", () => {
+  const outcome = (o) => ({ counts: true, reached: true, within_tolerance: false, ...o });
+  assert.equal(arrivalSummary(undefined), null);
+  assert.deepEqual(arrivalSummary(outcome({ error_minutes: -4.6, within_tolerance: true })), {
+    kind: "on_time",
+    minutes: 5,
+    early: true,
+  });
+  assert.deepEqual(arrivalSummary(outcome({ error_minutes: -32 })), { kind: "early", minutes: 32 });
+  assert.deepEqual(arrivalSummary(outcome({ error_minutes: 57.2 })), { kind: "late", minutes: 57 });
+  assert.deepEqual(arrivalSummary(outcome({ error_minutes: 60, reached: false })), {
+    kind: "not_reached",
+    minutes: 60,
+  });
+  assert.deepEqual(
+    arrivalSummary(outcome({ error_minutes: 3, counts: false, exclusion_reason: "user_change" })),
+    { kind: "left_out", minutes: 3, reason: "user_change" },
+  );
 });

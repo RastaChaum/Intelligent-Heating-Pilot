@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from custom_components.intelligent_heating_pilot.application.heating_cycle_lifecycle_manager import (
     HeatingCycleLifecycleManager,
@@ -20,6 +20,7 @@ from custom_components.intelligent_heating_pilot.application.lhs_lifecycle_manag
 from custom_components.intelligent_heating_pilot.application.use_cases import (
     LearningInsightsUseCase,
     ManageCycleExclusionsUseCase,
+    TrackPreheatArrivalUseCase,
 )
 from custom_components.intelligent_heating_pilot.domain.interfaces import ICycleExclusionStorage
 from custom_components.intelligent_heating_pilot.domain.interfaces.device_config_reader_interface import (
@@ -37,14 +38,18 @@ from custom_components.intelligent_heating_pilot.domain.value_objects import (
     CycleExclusion,
     HeatingCycle,
     HeatingCycleCacheData,
+    PreheatOutcome,
     PreheatRecord,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.lhs_cache_entry import (
     LHSCacheEntry,
 )
+from tests.arrival_store import InMemoryArrivalStore
 
 DEVICE_ID = "entry_bedroom"
 RETENTION_DAYS = 30
+# "Now" of the arrival measurements of the stack
+STACK_NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 
 class InMemoryCycleStorage:
@@ -150,6 +155,7 @@ class LearningStack:
     exclusion_storage: InMemoryExclusionStorage
     lhs_storage: InMemoryLhsStorage
     record_store: InMemoryRecordStore
+    arrival_store: InMemoryArrivalStore
     heating_cycle_manager: HeatingCycleLifecycleManager
     lhs_manager: LhsLifecycleManager
     insights: LearningInsightsUseCase
@@ -162,9 +168,18 @@ class LearningStack:
 
 
 def build_learning_stack(
-    cycles: Iterable[HeatingCycle] = (), record: PreheatRecord | None = None
+    cycles: Iterable[HeatingCycle] = (),
+    record: PreheatRecord | None = None,
+    outcomes: Iterable[PreheatOutcome] = (),
 ) -> LearningStack:
     """Wire the real managers and use cases over in-memory storage."""
+    arrival_store = InMemoryArrivalStore(outcomes)
+    arrival_tracker = TrackPreheatArrivalUseCase(
+        store=arrival_store,
+        climate_reader=Mock(),
+        now=lambda: STACK_NOW,
+        retention_days=RETENTION_DAYS,
+    )
     cycle_storage = InMemoryCycleStorage(cycles)
     exclusion_storage = InMemoryExclusionStorage()
     lhs_storage = InMemoryLhsStorage()
@@ -198,6 +213,7 @@ def build_learning_stack(
         exclusion_storage=exclusion_storage,
         lhs_storage=lhs_storage,
         record_store=record_store,
+        arrival_store=arrival_store,
         heating_cycle_manager=manager,
         lhs_manager=lhs_manager,
         insights=LearningInsightsUseCase(
@@ -207,6 +223,7 @@ def build_learning_stack(
             contextual_lhs_calculator=calculator,
             exclusion_storage=exclusion_storage,
             record_store=record_store,  # type: ignore[arg-type]
+            arrival_tracker=arrival_tracker,
         ),
         exclusions=ManageCycleExclusionsUseCase(
             device_id=DEVICE_ID,

@@ -20,6 +20,7 @@ from .learning_insights_use_case import (
 )
 from .manage_cycle_exclusions_use_case import ManageCycleExclusionsUseCase
 from .schedule_anticipation_action_use_case import ScheduleAnticipationActionUseCase
+from .track_preheat_arrival_use_case import TrackPreheatArrivalUseCase
 from .update_cache_data_use_case import LearningResetError, UpdateCacheDataUseCase
 
 __all__ = [
@@ -33,5 +34,6 @@ __all__ = [
     "SlopesInsight",
     "LearningResetError",
     "ScheduleAnticipationActionUseCase",
+    "TrackPreheatArrivalUseCase",
     "UpdateCacheDataUseCase",
 ]

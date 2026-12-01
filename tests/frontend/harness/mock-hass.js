@@ -190,7 +190,18 @@ export function createMockHass({ language = "en", admin = true } = {}) {
       state: String(model.slopes.hours[contextualHourOf(next.slot)].learned_lhs ?? "unknown"),
       attributes: { scheduled_hour: `${String(contextualHourOf(next.slot)).padStart(2, "0")}:00` },
     },
-    "sensor.bedroom_prediction_confidence": { state: "82.0", attributes: {} },
+    "sensor.bedroom_prediction_confidence": {
+      state: "72.4",
+      attributes: {
+        preheats_count: 9,
+        within_tolerance_count: 7,
+        median_error_minutes: 6.5,
+        mean_error_minutes: 9.8,
+        mean_absolute_error_minutes: 12.1,
+        last_error_minutes: 12.0,
+        tolerance_minutes: 15,
+      },
+    },
     "sensor.bedroom_dead_time": { state: "20", attributes: {} },
     "switch.bedroom_ihp_preheating": { state: "on", attributes: {} },
   };
@@ -221,7 +232,20 @@ export function createMockHass({ language = "en", admin = true } = {}) {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
     "intelligent_heating_pilot/cycles": () => ({ retention_days: 30, cycles: model.cycles, summary: summary() }),
     "intelligent_heating_pilot/slopes": () => model.slopes,
-    "intelligent_heating_pilot/preheats": () => ({ preheats: [] }),
+    "intelligent_heating_pilot/preheats": () => ({
+      preheats: [],
+      outcomes: [
+        {
+          slot_time: new Date(Date.now() - 5 * 3600e3).toISOString(),
+          error_minutes: 12.0,
+          reached: true,
+          within_tolerance: true,
+          counts: true,
+          exclusion_reason: null,
+        },
+      ],
+      confidence: null,
+    }),
     "intelligent_heating_pilot/cycles/set_excluded": (msg) => {
       let changed = 0;
       for (const c of model.cycles) {

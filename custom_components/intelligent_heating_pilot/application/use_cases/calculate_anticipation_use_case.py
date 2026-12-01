@@ -256,7 +256,6 @@ class CalculateAnticipationUseCase:
             anticipation_minutes=prediction.estimated_duration_minutes,
             current_temp=current_temp,
             learned_heating_slope=prediction.learned_heating_slope,
-            confidence_level=prediction.confidence_level,
             timeslot_id=timeslot_id,
             scheduler_entity=scheduler_entity,
             next_slot_action=slot_action,

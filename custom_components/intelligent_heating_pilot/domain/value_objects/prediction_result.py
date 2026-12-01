@@ -16,7 +16,8 @@ class PredictionResult:
     Attributes:
         anticipated_start_time: When heating should begin
         estimated_duration_minutes: How long heating is expected to take
-        confidence_level: Confidence in prediction (0.0-1.0)
+        confidence_level: 1.0 when the prediction could be computed, 0.0 when not. How
+            often predictions arrive on time is measured on driven preheats (#301).
         learned_heating_slope: The heating slope used for prediction (°C/h)
     """
 
