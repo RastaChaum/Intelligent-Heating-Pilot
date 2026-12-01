@@ -404,6 +404,13 @@ class TestIsMeaningfulChangeFromLast:
         new_data["confidence_level"] = 0.8 + 0.02  # above threshold
         assert bridge._is_meaningful_change_from_last(new_data) is True
 
+    def test_a_new_measured_preheat_is_meaningful(self):
+        """A measured preheat changes the statistics even when the percentage barely moves (#301)."""
+        bridge = _make_bridge()
+        bridge._last_published_data = {**self._base_data(), "prediction_confidence": {"n": 4}}
+        new_data = {**self._base_data(), "prediction_confidence": {"n": 5}}
+        assert bridge._is_meaningful_change_from_last(new_data) is True
+
     def test_confidence_change_below_threshold_is_not_meaningful(self):
         bridge = _make_bridge()
         bridge._last_published_data = self._base_data()
