@@ -66,6 +66,9 @@ Check [Troubleshooting Guide](TROUBLESHOOTING.md) if anything seems wrong
 
 ### Task: Check what IHP learned
 
+The easiest way is the [IHP card](CARD.md): it shows the slope learned for each hour and every
+cycle it comes from, and lets you exclude a bad cycle. Without the card:
+
 **Steps:**
 1. Find your IHP device
 2. Look for the "Global Learned Heating Slope" sensor (°C per hour)

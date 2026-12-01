@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A Lovelace card for each IHP device** (#329) – Add **Intelligent Heating Pilot** from the card picker, nothing else to install. It shows the status (next slot, anticipated start, slopes, confidence, dead time, last cycle), a timeline of the room temperature with the setpoint, slots, anticipations and detected cycles, the slope learned for each hour (rejected hours hatched, global slope as reference) and every stored cycle with its values and whether IHP learns from it, and why not. Open a cycle to see its curve and values, and **exclude it from learning**: the slopes and dead time are learned again at once, and the exclusion survives restarts, extractions and learning resets. Cycles stored before 0.7.1, which miss the disturbance, heating phase, dead time end temperature, late-preheat slot and plateau, are marked and **excluded in one action**. A **Reset learning** button calls the existing service after a confirmation. English and French, light and dark themes, phone width. See the [card guide](docs/users/CARD.md).
+- **A WebSocket API** (#329) – `intelligent_heating_pilot/instances`, `cycles`, `slopes` and `preheats` read what a device learned, for the card or your own dashboards; `cycles/set_excluded` and `cycles/exclude_outdated` change which cycles are learned from (administrators only).
+
 ### Fixed
 
 - **A room heating faster than predicted gets its preheat postponed again** (#318) – A running preheat is postponed when its recalculated start is at least the *Preheating Revert Time Delta* after the current time. The start used to be compared with the previous recalculation. Each temperature change moves it by a few minutes only, so a running preheat was almost never postponed, however far ahead the room was. The start still includes the dead time, which heating pays again when it restarts. A room is therefore postponed only when it is ahead by more than its dead time, the margin and the threshold together, and a room with underfloor heating almost never is.
