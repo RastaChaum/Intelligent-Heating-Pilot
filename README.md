@@ -89,6 +89,7 @@ Settings → Devices & Services → + Add Integration
 - ✅ **HACS Scheduler Preheating** - Triggers the upcoming slot early, with the scheduler's conditions respected; several schedulers per device
 - ✅ **Climate Scheduler and Native Schedules** - IHP applies the next node's or block's action to your thermostat itself (native schedules: turn on direct control, the preset or temperature comes from each block's data), and puts it back if the preheat is cancelled and nobody changed it meanwhile
 - ✅ **Wake-up Sources** - Give a device your phone's next alarm (or any date-time entity): IHP preheats so the room is ready at that time, takes the target from your schedule if you want, and can put the thermostat back after it
+- ✅ **Lovelace Card** - Status, timeline, learned slope by hour and every heating cycle of a device, with one-click exclusion of bad cycles and of cycles stored in an older format; ships with the integration
 - ✅ **Calculation Service** - `calculate_anticipated_start_time` for your own automations, with or without a scheduler
 - ✅ **Outdoor Source** - Outdoor sensor or `weather.*` entity, recorded with each heating cycle
 - ✅ **Incremental Cache** - Reduces HA database load for long-term learning
@@ -113,6 +114,7 @@ Settings → Devices & Services → + Add Integration
 | **Installation** | [Installation Guide](docs/users/INSTALLATION.md) - HACS or manual setup |
 | **Configuration** | [Configuration Guide](docs/users/CONFIGURATION.md) - Entity setup and options |
 | **Understanding** | [How IHP Works](docs/users/HOW_IT_WORKS.md) - Cycle detection and prediction |
+| **Dashboard** | [The IHP Card](docs/users/CARD.md) - What IHP learned, and from which cycles |
 | **Issues** | [Troubleshooting](docs/users/TROUBLESHOOTING.md) - Common problems and fixes |
 | **Contributors** | [Contributing Guide](docs/contributors/CONTRIBUTING.md) - Development workflow and standards |
 | **Documentation Hub** | [docs/README.md](docs/README.md) - Full user, contributor, and maintainer docs |

@@ -75,6 +75,27 @@ The next deadline IHP anticipates comes from one question on one port, `ISchedul
 
 A source slot's identity is its entity and the local date of its deadline, not the time, so a snooze keeps the record and any claim made by someone else. A deadline that moves, or a closer one, is handed over (`IPreheatActuator.hand_over`) with no restore in between. An optional hold keeps the record after the deadline (`begin_hold`, `end_hold`) until a timer ends it, unless a scheduler slot comes first.
 
+## Card and Read Model
+
+The Lovelace card (#329) reads what a device learned through a WebSocket API and changes only
+which cycles are learned from.
+
+| Component | Layer | Role |
+| --- | --- | --- |
+| `learning_verdict`, `CycleLearningVerdict` | domain service | Why a cycle is or is not learned from; `is_learnable_cycle` delegates to it |
+| `cycle_record_format` | domain service | A cycle without learning status was stored before 0.7.1, and what it misses |
+| `cycle_exclusion_policy` | domain service | Marks the excluded cycles (`HeatingCycle.excluded`); an `outdated_format` exclusion lapses once the cycle is stored in the current format |
+| `ICycleExclusionStorage` / `HACycleExclusionStorage` | domain port / infrastructure | Exclusions kept apart from the cycles, keyed by start time in UTC |
+| `HeatingCycleLifecycleManager` | application | Applies exclusions to every cycle handed to learning; `relearn_from_stored_cycles()` |
+| `LearningInsightsUseCase`, `ManageCycleExclusionsUseCase` | application | Read model of cycles, hourly slopes, preheat record; exclusion changes then relearning |
+| `websocket_api`, `frontend_registration` | infrastructure | JSON translation of the use cases; card files served under the integration version |
+| `frontend/` | card | Vanilla Web Components and ES modules, no build step, no third-party code |
+
+Excluded cycles are marked, not dropped: an hour whose cycles are all excluded is *rejected*
+and uses the global slope, like an hour whose cycles were all disturbed. When no stored cycle
+is learnable, the learned dead time is forgotten and the configured one applies. Exclusions
+of cycles outside the retention window are pruned at each cycle refresh.
+
 ## Key Concepts
 
 - Global LHS: fallback heating slope computed across all valid cycles.

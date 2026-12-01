@@ -32,6 +32,8 @@ from .infrastructure.adapters.central_entry import (
     set_applied_central_values,
 )
 from .infrastructure.adapters.entry_changes import effective_values
+from .infrastructure.frontend_registration import async_register_frontend
+from .infrastructure.websocket_api import async_register_websocket_api
 from .services import async_setup_services
 from .utils.config_helpers import as_bool
 from .view import async_register_http_views
@@ -74,6 +76,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     # Services belong to the integration, not to its first device (#192)
     async_setup_services(hass)
+
+    # What the Lovelace card reads and changes, and the card itself (#329)
+    async_register_websocket_api(hass)
+    await async_register_frontend(hass)
 
     return True
 

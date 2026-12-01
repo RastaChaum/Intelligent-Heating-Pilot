@@ -105,6 +105,10 @@ class HeatingCycle:
                             it was recorded.
         plateau_start_temp: Indoor temperature of that reading. None with
                             ``plateau_start_time``.
+        excluded: Whether the user excluded the cycle from learning (#329). It is not part
+                  of the measured record and is not stored with it: exclusions are kept
+                  apart, so they outlive a re-extraction, and applied whenever cycles are
+                  handed to learning.
     """
 
     device_id: str
@@ -123,6 +127,7 @@ class HeatingCycle:
     scheduled_slot_time: datetime | None = None
     plateau_start_time: datetime | None = None
     plateau_start_temp: float | None = None
+    excluded: bool = False
 
     @property
     def has_learning_status(self) -> bool:

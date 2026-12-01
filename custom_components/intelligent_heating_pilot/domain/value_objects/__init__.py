@@ -9,6 +9,7 @@ from .actuation_result import ActuationResult
 from .cancel_reason import CancelReason
 from .climate_snapshot import ClimateSnapshot
 from .contextual_lhs_by_hour import ContextualLHSByHour
+from .cycle_exclusion import CycleExclusion, CycleExclusionReason
 from .daylight_period import DaylightPeriod
 from .environment_state import EnvironmentState
 from .heating import HeatingAction, HeatingCycle, HeatingDecision, TariffPeriodDetail
@@ -30,6 +31,8 @@ from .wake_up_source_config import WakeUpSourceConfig
 
 __all__ = [
     "ContextualLHSByHour",
+    "CycleExclusion",
+    "CycleExclusionReason",
     "DaylightPeriod",
     "EnvironmentState",
     "ScheduledTimeslot",

@@ -1,0 +1,160 @@
+# The IHP Card
+
+The **Intelligent Heating Pilot** card shows, for one IHP device, what IHP knows and why it
+acts: its status, a timeline of the room, the slope it learned for each hour and every heating
+cycle it learned from. From the card you can exclude a cycle that does not show how your room
+heats, exclude in one action every cycle stored in an older format, and reset the learning.
+
+The card does not change any IHP setting: they stay in **Settings › Devices & services ›
+Intelligent Heating Pilot**.
+
+![The IHP card on a desktop dashboard](images/card-desktop-en.png)
+
+## Adding the card
+
+The card ships with the integration: there is nothing else to install. After updating IHP,
+reload the browser page (or restart the companion app) once.
+
+1. Open a dashboard, then **Edit dashboard › Add card**.
+2. Search for **Intelligent Heating Pilot** and pick it.
+3. Choose the IHP device, the timeline period and the sections to show.
+
+![The card editor](images/card-editor-en.png)
+
+In YAML:
+
+```yaml
+type: custom:intelligent-heating-pilot-card
+entry_id: 01JD...        # the IHP device; the first one is used when omitted
+days: 3                  # timeline period: 1, 3 or 7
+show_status: true
+show_timeline: true
+show_slopes: true
+show_cycles: true
+```
+
+One card shows one device. Add a card per room; in a *sections* view, give the card the full
+width so the cycle table has room. Narrower than about 640 px, the table becomes a list.
+
+## Sections
+
+### Status
+
+The next slot and its target, the anticipated start (and how long before the slot), the
+global slope, the slope learned for the next slot's hour, the prediction confidence, the dead
+time and the last cycle. The chip next to the device name says whether IHP is **waiting**,
+**preheating** (between the anticipated start and the slot) or **disabled**.
+
+When IHP is driving a slot itself (Climate Scheduler, ha-chauffage, native schedules with
+direct control, wake-up sources), the card says which slot and what it applied.
+
+### Timeline
+
+The room temperature (solid line) and the setpoint (dashed), over the last 24 hours, 3 days
+or 7 days, and the next hours:
+
+- **◆ / ◇** a slot that came due / the next slot;
+- an orange **bar** under the chart for each anticipation, from the anticipated start to the
+  slot;
+- a **band** for each detected heating cycle: green if IHP learns from it, orange if not.
+
+The temperature comes from the recorder: Home Assistant keeps 10 days by default.
+
+### Learned slope by hour
+
+One bar per hour: the slope IHP learned from the cycles of that hour, the one it uses to plan
+a slot at that hour. A cycle counts under the hour of the slot it was late for, else under the
+hour nearest to its end, exactly as IHP learns it.
+
+- A **hatched** bar is a *rejected* hour: it heated, but none of its cycles can be learned
+  from (disturbed, excluded…). It uses the global slope, drawn as the dashed line.
+- The hour of the next slot is highlighted.
+- An hour without a bar has no cycle: it uses the global slope.
+
+### Heating cycles
+
+Every stored cycle, newest first: start, duration, start and end temperatures, target,
+heating slope, dead time, outdoor temperature, and whether IHP learns from it. When it does
+not, the card says why:
+
+| Shown as | Meaning |
+| --- | --- |
+| Used | The cycle is averaged into its hour's slope, the global slope and the dead time. |
+| Excluded by you | You excluded it from learning. |
+| Disturbed | The thermostat reported load shedding or safety mode during the cycle. |
+| The room never warmed up | The room did not gain enough to end the dead time. |
+| No heating after the dead time | The room did not warm up after the dead time. |
+| Too slow for the former rule | A cycle stored in an older format, slower than 0.2 °C/h. |
+
+Open a cycle to see its temperature curve (dead time shaded, measured slope dotted, target
+dashed), all its values and the slope of the hour it is learned under. When the recorder no
+longer has the cycle, the card draws it from its stored values and says so.
+
+![Details of a cycle](images/card-details-en.png)
+
+## Excluding a cycle
+
+A shower, an oven or a window left open can make a cycle much faster or slower than your
+room really is. Open the cycle and choose **Exclude from learning**: IHP learns its slopes
+and dead time again right away, without that cycle. **Learn from it again** undoes it.
+
+An exclusion survives a restart, the daily extraction of cycles and a learning reset: IHP
+keeps it apart from the cycles and applies it whenever it learns. If you exclude the only
+cycle of an hour, that hour uses the global slope. If no cycle is left to learn from, the
+slopes go back to their default and the dead time to the **Initial Dead Time** setting.
+
+An exclusion is forgotten once its cycle is older than the retention period (the
+*history lookback* setting, 30 days by default), like the cycle itself.
+
+## Cycles stored in an older format
+
+IHP 0.7.1 started recording, with each cycle, whether the thermostat reported a disturbance,
+whether the room warmed up, the temperature at the end of the dead time, the slot a late
+preheat was heating for and the plateau that ends the heating phase. Cycles stored by an
+earlier version have none of these. IHP still learns from them, with the former rules: it
+cannot tell a disturbed one from a good one, a slot reads them under the wrong hour, and a
+plateau lowers their slope.
+
+The card marks them **Older format** and, above the table, counts them and lists what they
+miss. **Exclude these cycles** excludes all of them at once, and IHP learns again from the
+others. Use the **Older format** filter to look at them first.
+
+An exclusion made this way lasts as long as the cycle stays in the older format. Excluding
+is the gentle option: a learning reset forgets every stored cycle and reads again only those
+still in the recorder (10 days by default), in the current format, which are then learned
+from again. Without a reset, the excluded cycles stay excluded until they leave the retention
+window. **Learn from them again** undoes the exclusion of all of them.
+
+## Resetting the learning
+
+**Reset learning**, at the bottom of the card, calls the `intelligent_heating_pilot.reset_learning`
+service after a confirmation: IHP forgets its slopes, its dead time and its stored cycles,
+then learns again from the recorder history. Cycles you excluded stay excluded.
+
+## Permissions
+
+Every user can see the card. Only an administrator can exclude cycles or reset the learning;
+other users see the buttons replaced by a note.
+
+## Phone and language
+
+The card follows your Home Assistant language (English or French) and theme. At phone width
+the tiles go to two columns and the cycle table becomes a list.
+
+![The card at phone width, in French, dark theme](images/card-phone-fr-dark.png)
+
+## For custom dashboards: the WebSocket API
+
+The card reads everything through WebSocket commands you can use too. All are prefixed with
+`intelligent_heating_pilot/`:
+
+| Command | Parameters | Returns |
+| --- | --- | --- |
+| `instances` | – | the IHP devices with their climate entity, schedulers, enabled state and sensor entity ids |
+| `cycles` | `entry_id` | every stored cycle with its values, derived values, contextual hour, learning verdict, exclusion and format |
+| `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
+| `preheats` | `entry_id` | the preheat IHP is driving, if any |
+| `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
+| `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
+
+A cycle is identified by its start time (`id`, ISO 8601 in UTC).
