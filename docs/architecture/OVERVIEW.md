@@ -92,7 +92,9 @@ which cycles are learned from.
 | `frontend/` | card | Vanilla Web Components and ES modules, no build step, no third-party code |
 
 Excluded cycles are marked, not dropped: an hour whose cycles are all excluded is *rejected*
-and uses the global slope, like an hour whose cycles were all disturbed.
+and uses the global slope, like an hour whose cycles were all disturbed. When no stored cycle
+is learnable, the learned dead time is forgotten and the configured one applies. Exclusions
+of cycles outside the retention window are pruned at each cycle refresh.
 
 ## Key Concepts
 

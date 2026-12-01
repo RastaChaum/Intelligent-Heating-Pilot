@@ -49,6 +49,13 @@ service.
   cycle: the slot it was late for, else the hour nearest to its end. A cycle is counted once.
 - Q: Where do past anticipated starts come from? → A: From the recorder history of the
   anticipated start sensor: it covers every anticipation, not only the preheats IHP drove.
+- Q: What happens to the dead time when no cycle is left to learn from? → A: The learned
+  dead time is forgotten and the configured one applies, as the slopes fall back to their
+  default (maintainer, on #329). Learnable cycles without a measured dead time keep the
+  learned value, as before.
+- Q: Are exclusions ever removed? → A: Yes: the exclusions of cycles older than the
+  retention window are pruned at each cycle refresh, with the same window as the cycles
+  (maintainer, on #329).
 - Q: What about the last-preheat tile and its arrival error? → A: Hidden until #301; the API
   returns the stored preheat record so the card can show which slot IHP is driving.
 

@@ -100,7 +100,11 @@ and dead time again right away, without that cycle. **Learn from it again** undo
 
 An exclusion survives a restart, the daily extraction of cycles and a learning reset: IHP
 keeps it apart from the cycles and applies it whenever it learns. If you exclude the only
-cycle of an hour, that hour uses the global slope.
+cycle of an hour, that hour uses the global slope. If no cycle is left to learn from, the
+slopes go back to their default and the dead time to the **Initial Dead Time** setting.
+
+An exclusion is forgotten once its cycle is older than the retention period (the
+*history lookback* setting, 30 days by default), like the cycle itself.
 
 ## Cycles stored in an older format
 
