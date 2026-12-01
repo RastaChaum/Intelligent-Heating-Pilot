@@ -19,6 +19,7 @@ from .prediction_result import PredictionResult
 from .preheat_arrival import (
     ArrivalExclusionReason,
     ArrivalObservation,
+    ArrivalPriority,
     PredictionConfidence,
     PreheatOutcome,
     TemperatureReading,
@@ -61,6 +62,7 @@ __all__ = [
     "PredictionResult",
     "ArrivalExclusionReason",
     "ArrivalObservation",
+    "ArrivalPriority",
     "PredictionConfidence",
     "PreheatOutcome",
     "TemperatureReading",

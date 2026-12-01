@@ -60,6 +60,14 @@ ARRIVAL_TOLERANCE_MINUTES = 15.0
 ARRIVAL_OBSERVATION_AFTER_SLOT_MINUTES = 60.0
 # Arrival errors are capped at the longest anticipation, so one odd morning cannot swamp the mean.
 ARRIVAL_ERROR_LIMIT_MINUTES = float(MAX_ANTICIPATION_TIME)
+# Each measured preheat scores on a bell curve of its arrival error: 100 % on the slot, 50 % at
+# the half-width, close to 0 % beyond twice it. The half-width is 30 minutes for the nominal
+# tolerance, and grows with it for a slow room (a sensor step cannot be timed closer).
+ARRIVAL_SCORE_HALF_WIDTH_MINUTES = 30.0
+# The bell is slightly asymmetric: the side the priority cares about more is narrower by this
+# factor, the other one wider. With comfort first, a late room scores 50 % at 24 minutes and
+# an early one at 37.5 minutes; an economy priority swaps them.
+ARRIVAL_SCORE_ASYMMETRY = 1.25
 # A measured preheat weighs half as much every this many days: recent learning matters more.
 ARRIVAL_WEIGHT_HALF_LIFE_DAYS = 7.0
 # Below this many measured preheats the confidence is scaled down: one preheat on time is

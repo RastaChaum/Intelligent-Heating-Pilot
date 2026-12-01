@@ -275,4 +275,6 @@ async def test_preheats_return_the_measured_arrivals(
     assert earlier["error_minutes"] == -5.0
     assert result["confidence"]["preheats_count"] == 2
     assert result["confidence"]["within_tolerance_count"] == 1
-    assert result["confidence"]["confidence"] == pytest.approx(0.2, abs=0.05)
+    # -5 min scores 0.99, 25 min late 0.47; weighted by age, then scaled for two preheats
+    assert result["confidence"]["confidence"] == pytest.approx(0.29, abs=0.01)
+    assert result["confidence"]["priority"] == "comfort"

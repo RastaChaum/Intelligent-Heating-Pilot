@@ -15,7 +15,7 @@ Feature: Prediction confidence from the arrival of driven preheats
     And the room temperature is 20.0 °C at 06:50
     And the slot time passes
     Then a preheat arriving 15 minutes early is recorded
-    And the prediction confidence is 20 percent
+    And the prediction confidence is 18 percent
 
   Scenario: A room still short of its target is watched after its slot
     When the room temperature is 19.0 °C at 06:00
@@ -37,7 +37,8 @@ Feature: Prediction confidence from the arrival of driven preheats
     And the slot time passes
     Then no preheat is recorded
 
-  Scenario: Four arrivals on time out of five
+  Scenario: Four close arrivals and a late one
+    # Each arrival scores on a bell: 50 % at 24 min late or 37.5 min early (comfort first)
     Given five measured preheats of the last days with errors of -5, 3, 10, -12 and 40 minutes
-    Then the prediction confidence is about 80 percent
+    Then the prediction confidence is about 79 percent
     And the median arrival error is 3 minutes

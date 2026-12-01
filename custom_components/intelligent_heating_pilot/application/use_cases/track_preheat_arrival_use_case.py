@@ -19,6 +19,7 @@ from ...domain.services.prediction_confidence import PredictionConfidenceService
 from ...domain.value_objects.preheat_arrival import (
     ArrivalExclusionReason,
     ArrivalObservation,
+    ArrivalPriority,
     PredictionConfidence,
     PreheatOutcome,
     TemperatureReading,
@@ -42,6 +43,7 @@ class TrackPreheatArrivalUseCase:
         retention_days: int,
         measurement: ArrivalMeasurementService | None = None,
         confidence_service: PredictionConfidenceService | None = None,
+        priority: ArrivalPriority = ArrivalPriority.COMFORT,
     ) -> None:
         """Initialize the use case.
 
@@ -52,13 +54,15 @@ class TrackPreheatArrivalUseCase:
             retention_days: How long measured preheats are kept, like the device's cycles.
             measurement: Measures an observation (default service when omitted).
             confidence_service: Derives the confidence (default service when omitted).
+            priority: Which miss the default confidence service punishes more; comfort until
+                an economy mode exists.
         """
         self._store = store
         self._reader = climate_reader
         self._now = now
         self._retention = timedelta(days=max(1, retention_days))
         self._measurement = measurement or ArrivalMeasurementService()
-        self._confidence = confidence_service or PredictionConfidenceService()
+        self._confidence = confidence_service or PredictionConfidenceService(priority)
         # Set by the state listener, applied at the recalculation it requests
         self._user_change_pending = False
 

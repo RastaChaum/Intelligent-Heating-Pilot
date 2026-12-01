@@ -44,6 +44,17 @@ class TemperatureReading:
             raise ValueError("A temperature reading must be finite")
 
 
+class ArrivalPriority(Enum):
+    """Which miss the prediction confidence punishes more.
+
+    Comfort first (the default): arriving late leaves the room cold, so lateness costs more.
+    Economy first: arriving early heats for nothing, so earliness costs more.
+    """
+
+    COMFORT = "comfort"
+    ECONOMY = "economy"
+
+
 class ArrivalExclusionReason(Enum):
     """Why a measured preheat is left out of the confidence.
 
@@ -188,6 +199,7 @@ class PredictionConfidence:
         mean_absolute_error_minutes: Average size of the error, early or late.
         last_error_minutes: Error of the latest measured preheat that counts.
         tolerance_minutes: Nominal tolerance (slow rooms get a wider one per preheat).
+        priority: Which miss the confidence punishes more.
     """
 
     confidence: float | None
@@ -198,6 +210,7 @@ class PredictionConfidence:
     mean_absolute_error_minutes: float | None
     last_error_minutes: float | None
     tolerance_minutes: float
+    priority: ArrivalPriority = ArrivalPriority.COMFORT
 
     def __post_init__(self) -> None:
         """Validate the confidence.
@@ -220,6 +233,7 @@ class PredictionConfidence:
             "mean_absolute_error_minutes": _rounded(self.mean_absolute_error_minutes),
             "last_error_minutes": _rounded(self.last_error_minutes),
             "tolerance_minutes": self.tolerance_minutes,
+            "priority": self.priority.value,
         }
 
 
