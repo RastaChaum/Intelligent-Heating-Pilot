@@ -184,3 +184,60 @@ class TestLearningInsights:
         insight = await stack.insights.get_cycles()
 
         assert [i.verdict for i in insight.cycles] == [CycleLearningVerdict.USED]
+
+
+class TestDeadTimeAndPruning:
+    """Settled on #329: configured dead time without learnable cycle; exclusions pruned."""
+
+    @staticmethod
+    def _with_dead_time(cycle: HeatingCycle, minutes: float | None) -> HeatingCycle:
+        return HeatingCycle(**{**cycle.__dict__, "dead_time_cycle_minutes": minutes})
+
+    async def test_excluding_every_cycle_forgets_the_learned_dead_time(self) -> None:
+        stack = build_learning_stack([self._with_dead_time(_cycle(0), 25.0)])
+        announced: list[float | None] = []
+        stack.heating_cycle_manager._dead_time_updated_callback = announced.append
+        await stack.relearn()
+
+        await stack.exclusions.set_excluded([DAY], True)
+
+        assert stack.lhs_storage.dead_time is None
+        assert announced == [25.0, None]
+
+    async def test_learnable_cycles_without_dead_time_keep_the_learned_one(self) -> None:
+        stack = build_learning_stack([self._with_dead_time(_cycle(0), None)])
+        stack.lhs_storage.dead_time = 25.0
+
+        await stack.relearn()
+
+        assert stack.lhs_storage.dead_time == pytest.approx(25.0)
+
+    async def test_no_learned_dead_time_stays_unannounced(self) -> None:
+        stack = build_learning_stack([_cycle(0, rise=-1.0)])
+        announced: list[float | None] = []
+        stack.heating_cycle_manager._dead_time_updated_callback = announced.append
+
+        await stack.relearn()
+
+        assert announced == []
+
+    async def test_refresh_prunes_exclusions_outside_the_retention_window(self) -> None:
+        stack = build_learning_stack([_cycle(0)])
+        now = datetime.now(UTC)
+        old, recent = now - timedelta(days=31), now - timedelta(days=29)
+        await stack.exclusion_storage.add_exclusions(
+            DEVICE_ID, [CycleExclusion(old), CycleExclusion(recent)]
+        )
+
+        await stack.heating_cycle_manager._prune_and_relearn(stack.cycle_storage)  # type: ignore[arg-type]
+
+        remaining = await stack.exclusion_storage.get_exclusions(DEVICE_ID)
+        assert [e.start_time for e in remaining] == [recent]
+
+    async def test_pruning_errors_do_not_stop_the_refresh(self) -> None:
+        stack = build_learning_stack([self._with_dead_time(_cycle(0), 25.0)])
+        stack.exclusion_storage.prune_exclusions = AsyncMock(side_effect=OSError("disk"))
+
+        await stack.heating_cycle_manager._prune_and_relearn(stack.cycle_storage)  # type: ignore[arg-type]
+
+        assert stack.lhs_storage.dead_time == pytest.approx(25.0)

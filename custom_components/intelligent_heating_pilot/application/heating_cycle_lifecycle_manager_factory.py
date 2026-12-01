@@ -55,7 +55,7 @@ class HeatingCycleLifecycleManagerFactory:
         timer_scheduler: ITimerScheduler | None = None,
         model_storage: ILhsStorage | None = None,
         lhs_lifecycle_manager: LhsLifecycleManager | None = None,
-        dead_time_updated_callback: Callable[[float], None] | None = None,
+        dead_time_updated_callback: Callable[[float | None], None] | None = None,
         on_extraction_complete_callback: Callable[[], None] | None = None,
         cycle_exclusion_storage: ICycleExclusionStorage | None = None,
     ) -> HeatingCycleLifecycleManager:

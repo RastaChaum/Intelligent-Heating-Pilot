@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 
 from ..domain.interfaces.device_config_reader_interface import DeviceConfig
 from ..domain.interfaces.heating_cycle_service_interface import IHeatingCycleService
-from ..domain.services.cycle_exclusion_policy import apply_exclusions
+from ..domain.services.cycle_exclusion_policy import apply_exclusions, exclusion_key
 from ..domain.services.extraction_date_range_calculator import ExtractionDateRangeCalculator
+from ..domain.services.learning_cycle_filter import filter_learnable_cycles
 from ..domain.value_objects.heating import HeatingCycle
 from ..infrastructure.adapters.recording_extraction_queue import RecordingExtractionQueue
 
@@ -69,7 +70,7 @@ class HeatingCycleLifecycleManager:
         timer_scheduler: ITimerScheduler | None,
         lhs_storage: ILhsStorage | None,
         lhs_lifecycle_manager: LhsLifecycleManager | None,
-        dead_time_updated_callback: Callable[[float], None] | None = None,
+        dead_time_updated_callback: Callable[[float | None], None] | None = None,
         extraction_semaphore: asyncio.Semaphore | None = None,
         on_extraction_complete_callback: Callable[[], None] | None = None,
         cycle_exclusion_storage: ICycleExclusionStorage | None = None,
@@ -211,6 +212,7 @@ class HeatingCycleLifecycleManager:
         """
         now = dt_util.now() if dt_util is not None else datetime.now()
         pruned = await storage.prune_old_cycles(self._device_config.device_id, now)
+        await self._prune_exclusions(now)
 
         if not pruned:
             _LOGGER.debug(
@@ -1115,6 +1117,11 @@ class HeatingCycleLifecycleManager:
         the stored one is neither saved again nor announced, so a restart that
         learns nothing new does not report an update.
 
+        When no stored cycle can be learned from any more (all excluded by the user,
+        disturbed...), the learned dead time is forgotten so the configured one applies,
+        as the slopes fall back to their default (#329). Learnable cycles without a
+        measured dead time keep the learned value as before.
+
         Args:
             cycles: Heating cycles used to calculate dead time
 
@@ -1141,7 +1148,9 @@ class HeatingCycleLifecycleManager:
                     f"{learned_dead_time:.1f}" if learned_dead_time is not None else "None",
                 )
 
-                if learned_dead_time is not None and learned_dead_time == (
+                if learned_dead_time is None and not filter_learnable_cycles(cycles):
+                    await self._forget_learned_dead_time()
+                elif learned_dead_time is not None and learned_dead_time == (
                     await self._lhs_storage.get_learned_dead_time()
                 ):
                     _LOGGER.debug(
@@ -1170,6 +1179,22 @@ class HeatingCycleLifecycleManager:
 
         _LOGGER.debug("Exiting HeatingCycleLifecycleManager._persist_learned_dead_time")
 
+    async def _forget_learned_dead_time(self) -> None:
+        """Drop the learned dead time so the configured one applies, and announce it."""
+        if self._lhs_storage is None or await self._lhs_storage.get_learned_dead_time() is None:
+            return
+        await self._lhs_storage.set_learned_dead_time(None)
+        _LOGGER.info(
+            "No learnable cycle left for device=%s: learned dead time forgotten, "
+            "the configured dead time applies",
+            self._device_config.device_id,
+        )
+        if self._dead_time_updated_callback is not None:
+            try:
+                self._dead_time_updated_callback(None)
+            except Exception as exc:
+                _LOGGER.warning("Dead time update callback failed: %s", exc)
+
     async def _load_cached_cycles(self) -> list[HeatingCycle]:
         """Return every cycle of the persistent cache, or none if it cannot be read.
 
@@ -1190,6 +1215,33 @@ class HeatingCycleLifecycleManager:
             _LOGGER.warning("Error loading cached cycles: %s", exc)
             return []
         return await self._with_exclusions(list(cache_data.cycles) if cache_data else [])
+
+    async def _prune_exclusions(self, now: datetime) -> None:
+        """Forget the exclusions of cycles that left the retention window (#329).
+
+        Uses the same window as the cycles. An exclusion of a cycle still within it is
+        kept even when the cycle is not stored right now: a learning reset re-extracts it.
+
+        Args:
+            now: Reference time of the pruning.
+        """
+        if self._cycle_exclusion_storage is None:
+            return
+        cutoff = now - timedelta(days=self._device_config.lhs_retention_days)
+        try:
+            removed = await self._cycle_exclusion_storage.prune_exclusions(
+                self._device_config.device_id, exclusion_key(cutoff)
+            )
+        except Exception as exc:
+            _LOGGER.warning("Error pruning cycle exclusions: %s", exc)
+            return
+        if removed:
+            _LOGGER.info(
+                "Pruned %d cycle exclusion(s) older than %d days for device=%s",
+                removed,
+                self._device_config.lhs_retention_days,
+                self._device_config.device_id,
+            )
 
     async def _with_exclusions(self, cycles: list[HeatingCycle]) -> list[HeatingCycle]:
         """Mark the cycles the user excluded, so that learning leaves them out (#329).

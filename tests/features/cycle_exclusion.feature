@@ -61,3 +61,15 @@ Feature: Exclude heating cycles from learning, one by one or all those stored in
     When the cycle of day 1 is stored again in the current format
     Then the global slope is 2.0 °C per hour
     And the cycle of day 1 is reported as "used"
+
+  Scenario: Excluding every cycle brings back the configured dead time
+    Given a morning cycle on day 1 that heated at 1.0 °C per hour after a 25 minute dead time
+    And IHP learned from the stored cycles
+    When the user excludes the cycle of day 1
+    Then no dead time is learned, so the configured dead time applies
+
+  Scenario: Exclusions of cycles older than the retention are forgotten
+    Given the user excluded a cycle 31 days ago and a cycle 29 days ago
+    When IHP refreshes its cycles
+    Then only the exclusion of the cycle 29 days ago is kept
+

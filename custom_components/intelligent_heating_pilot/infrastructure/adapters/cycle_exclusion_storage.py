@@ -74,6 +74,16 @@ class HACycleExclusionStorage(BaseHAStorageAdapter[dict[str, Any]], ICycleExclus
             await self._write(device_id, current.values())
         return removed
 
+    async def prune_exclusions(self, device_id: str, before: datetime) -> int:
+        """Remove the exclusions of cycles that started before a moment."""
+        current = await self.get_exclusions(device_id)
+        kept = [e for e in current if e.start_time >= exclusion_key(before)]
+        removed = len(current) - len(kept)
+        if removed:
+            await self._write(device_id, kept)
+            _LOGGER.debug("Pruned %d cycle exclusions of device %s", removed, device_id)
+        return removed
+
     async def _write(self, device_id: str, exclusions: Iterable[CycleExclusion]) -> None:
         ordered = sorted(exclusions, key=lambda exclusion: exclusion.start_time)
         self._data[device_id] = [self._serialize(exclusion) for exclusion in ordered]

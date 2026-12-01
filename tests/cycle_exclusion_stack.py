@@ -93,6 +93,12 @@ class InMemoryExclusionStorage(ICycleExclusionStorage):
         self.by_device[device_id] = current
         return removed
 
+    async def prune_exclusions(self, device_id: str, before: datetime) -> int:
+        current = self.by_device.get(device_id, {})
+        kept = {k: e for k, e in current.items() if k >= exclusion_key(before)}
+        self.by_device[device_id] = kept
+        return len(current) - len(kept)
+
 
 class InMemoryLhsStorage:
     """Learned slopes and dead time kept in memory."""

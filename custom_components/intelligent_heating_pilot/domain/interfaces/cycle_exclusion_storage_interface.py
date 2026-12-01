@@ -50,3 +50,18 @@ class ICycleExclusionStorage(ABC):
         Returns:
             How many exclusions were removed.
         """
+
+    @abstractmethod
+    async def prune_exclusions(self, device_id: str, before: datetime) -> int:
+        """Remove the exclusions of cycles that started before a moment.
+
+        Such cycles have left the retention window: their exclusions can no longer match
+        a stored cycle.
+
+        Args:
+            device_id: The device identifier.
+            before: Timezone-aware moment; exclusions of earlier cycles are removed.
+
+        Returns:
+            How many exclusions were removed.
+        """

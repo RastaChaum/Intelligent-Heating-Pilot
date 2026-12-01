@@ -20,8 +20,11 @@ from custom_components.intelligent_heating_pilot.domain.services.cycle_exclusion
 from custom_components.intelligent_heating_pilot.domain.services.cycle_record_format import (
     INFORMATION_RECORDED_SINCE_0_7_1,
 )
-from custom_components.intelligent_heating_pilot.domain.value_objects import HeatingCycle
-from tests.cycle_exclusion_stack import LearningStack, build_learning_stack
+from custom_components.intelligent_heating_pilot.domain.value_objects import (
+    CycleExclusion,
+    HeatingCycle,
+)
+from tests.cycle_exclusion_stack import DEVICE_ID, LearningStack, build_learning_stack
 
 scenarios("cycle_exclusion.feature")
 
@@ -189,3 +192,55 @@ def misses_everything(ctx: dict[str, Any], day: int) -> None:
 @then(parsers.parse("{count:d} cycles are excluded"))
 def cycles_excluded(ctx: dict[str, Any], count: int) -> None:
     assert ctx["excluded"] == count
+
+
+@given(
+    parsers.parse(
+        "a morning cycle on day {day:d} that heated at {slope:f} °C per hour after a "
+        "{minutes:d} minute dead time"
+    )
+)
+def cycle_with_dead_time(ctx: dict[str, Any], day: int, slope: float, minutes: int) -> None:
+    start = _start(day)
+    ctx["cycles"].append(
+        HeatingCycle(
+            device_id="entry_bedroom",
+            start_time=start,
+            end_time=start + CYCLE_DURATION,
+            target_temp=START_TEMP + 2 * slope + 0.2,
+            start_temp=START_TEMP,
+            end_temp=START_TEMP + 2 * slope,
+            dead_time_cycle_minutes=float(minutes),
+            disturbed=False,
+            heating_phase_observed=True,
+        )
+    )
+
+
+@then("no dead time is learned, so the configured dead time applies")
+def no_learned_dead_time(ctx: dict[str, Any]) -> None:
+    assert _stack(ctx).lhs_storage.dead_time is None
+
+
+@given(parsers.parse("the user excluded a cycle {old:d} days ago and a cycle {recent:d} days ago"))
+def old_and_recent_exclusions(ctx: dict[str, Any], old: int, recent: int) -> None:
+    now = datetime.now(UTC)
+    ctx["exclusion_times"] = {old: now - timedelta(days=old), recent: now - timedelta(days=recent)}
+    _run_in(
+        ctx,
+        _stack(ctx).exclusion_storage.add_exclusions(
+            DEVICE_ID, [CycleExclusion(t) for t in ctx["exclusion_times"].values()]
+        ),
+    )
+
+
+@when("IHP refreshes its cycles")
+def refresh(ctx: dict[str, Any]) -> None:
+    stack = _stack(ctx)
+    _run_in(ctx, stack.heating_cycle_manager._prune_and_relearn(stack.cycle_storage))  # type: ignore[arg-type]
+
+
+@then(parsers.parse("only the exclusion of the cycle {days:d} days ago is kept"))
+def only_recent_kept(ctx: dict[str, Any], days: int) -> None:
+    remaining = _run_in(ctx, _stack(ctx).exclusion_storage.get_exclusions(DEVICE_ID))
+    assert [e.start_time for e in remaining] == [ctx["exclusion_times"][days]]

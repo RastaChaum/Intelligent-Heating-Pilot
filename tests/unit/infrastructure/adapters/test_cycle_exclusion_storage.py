@@ -117,3 +117,22 @@ async def test_nothing_changed_writes_nothing() -> None:
 
     assert await storage.remove_exclusions(DEVICE, [START]) == 0
     assert FakeStore.disk == {}
+
+
+async def test_prune_removes_only_exclusions_of_older_cycles() -> None:
+    storage = _storage()
+    await storage.add_exclusions(
+        DEVICE, [CycleExclusion(START - timedelta(days=40)), CycleExclusion(START)]
+    )
+
+    removed = await storage.prune_exclusions(DEVICE, START - timedelta(days=30))
+
+    assert removed == 1
+    assert await _storage().get_exclusions(DEVICE) == (CycleExclusion(START),)
+
+
+async def test_prune_without_old_exclusion_writes_nothing() -> None:
+    storage = _storage()
+
+    assert await storage.prune_exclusions(DEVICE, START) == 0
+    assert FakeStore.disk == {}
