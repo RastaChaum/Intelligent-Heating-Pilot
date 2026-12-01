@@ -22,6 +22,8 @@ from .application.slot_sources import CombinedTimeslotReader
 from .application.use_cases import (
     CalculateAnticipationUseCase,
     ControlPreheatingUseCase,
+    LearningInsightsUseCase,
+    ManageCycleExclusionsUseCase,
     ScheduleAnticipationActionUseCase,
     UpdateCacheDataUseCase,
 )
@@ -54,6 +56,7 @@ from .infrastructure.adapters import (
     HATimerScheduler,
 )
 from .infrastructure.adapters.climate_scheduler_reader import HAClimateSchedulerReader
+from .infrastructure.adapters.cycle_exclusion_storage import HACycleExclusionStorage
 from .infrastructure.adapters.native_schedule_reader import (
     HANativeScheduleReader,
     NativeScheduleSettings,
@@ -143,6 +146,10 @@ class HeatingApplication:
 
         # Orchestrator (coordinates use cases)
         self._orchestrator: Any | None = None
+
+        # What the Lovelace card reads and changes (#329)
+        self._learning_insights: LearningInsightsUseCase | None = None
+        self._cycle_exclusions: ManageCycleExclusionsUseCase | None = None
 
         # Lifecycle managers
         self._heating_cycle_manager: HeatingCycleLifecycleManager | None = None
@@ -287,6 +294,8 @@ class HeatingApplication:
         self._cycle_storage = HAHeatingCycleStorage(
             self.hass, self._device_id, retention_days=self._data_retention_days
         )
+        # Cycles the user excluded from learning, kept apart from the cycles (#329)
+        exclusion_storage = HACycleExclusionStorage(self.hass, self._device_id)
 
         # Import recorder queue for HAClimateDataReader
         from .infrastructure.recorder_queue import get_recorder_queue
@@ -353,6 +362,21 @@ class HeatingApplication:
             lhs_lifecycle_manager=self._lhs_manager,
             dead_time_updated_callback=self._fire_dead_time_updated_event,
             on_extraction_complete_callback=self._on_extraction_complete,
+            cycle_exclusion_storage=exclusion_storage,
+        )
+        self._learning_insights = LearningInsightsUseCase(
+            device_id=self._device_id,
+            heating_cycle_manager=self._heating_cycle_manager,
+            lhs_manager=self._lhs_manager,
+            contextual_lhs_calculator=contextual_lhs_calculator,
+            exclusion_storage=exclusion_storage,
+            record_store=self._record_store,
+        )
+        self._cycle_exclusions = ManageCycleExclusionsUseCase(
+            device_id=self._device_id,
+            exclusion_storage=exclusion_storage,
+            heating_cycle_manager=self._heating_cycle_manager,
+            on_learning_changed=self._refresh_caches_and_publish,
         )
 
         # Create use cases for orchestrator
@@ -843,6 +867,16 @@ class HeatingApplication:
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Failed to refresh LHS cache", exc_info=True)
         await self._load_contextual_lhs_cache()
+
+    @property
+    def learning_insights(self) -> LearningInsightsUseCase | None:
+        """What the instance learned and from which cycles; None until loaded (#329)."""
+        return self._learning_insights
+
+    @property
+    def cycle_exclusions(self) -> ManageCycleExclusionsUseCase | None:
+        """Changes which cycles are learned from; None until loaded (#329)."""
+        return self._cycle_exclusions
 
     # Sensor accessors (synchronous for sensor entities)
 

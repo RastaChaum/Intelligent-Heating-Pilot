@@ -11,12 +11,26 @@ from __future__ import annotations
 
 from .calculate_anticipation_use_case import CalculateAnticipationUseCase
 from .control_preheating_use_case import ControlPreheatingUseCase
+from .learning_insights_use_case import (
+    CycleInsight,
+    CyclesInsight,
+    HourSlopeInsight,
+    LearningInsightsUseCase,
+    SlopesInsight,
+)
+from .manage_cycle_exclusions_use_case import ManageCycleExclusionsUseCase
 from .schedule_anticipation_action_use_case import ScheduleAnticipationActionUseCase
 from .update_cache_data_use_case import LearningResetError, UpdateCacheDataUseCase
 
 __all__ = [
     "CalculateAnticipationUseCase",
     "ControlPreheatingUseCase",
+    "CycleInsight",
+    "CyclesInsight",
+    "HourSlopeInsight",
+    "LearningInsightsUseCase",
+    "ManageCycleExclusionsUseCase",
+    "SlopesInsight",
     "LearningResetError",
     "ScheduleAnticipationActionUseCase",
     "UpdateCacheDataUseCase",

@@ -25,7 +25,12 @@ from .heating_cycle_lifecycle_manager import HeatingCycleLifecycleManager
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from ..domain.interfaces import IHeatingCycleStorage, ILhsStorage, ITimerScheduler
+    from ..domain.interfaces import (
+        ICycleExclusionStorage,
+        IHeatingCycleStorage,
+        ILhsStorage,
+        ITimerScheduler,
+    )
     from ..domain.interfaces.heating_cycle_service_interface import IHeatingCycleService
     from .lhs_lifecycle_manager import LhsLifecycleManager
 
@@ -52,6 +57,7 @@ class HeatingCycleLifecycleManagerFactory:
         lhs_lifecycle_manager: LhsLifecycleManager | None = None,
         dead_time_updated_callback: Callable[[float], None] | None = None,
         on_extraction_complete_callback: Callable[[], None] | None = None,
+        cycle_exclusion_storage: ICycleExclusionStorage | None = None,
     ) -> HeatingCycleLifecycleManager:
         """Create the HeatingCycleLifecycleManager of one device load.
 
@@ -72,6 +78,7 @@ class HeatingCycleLifecycleManagerFactory:
             lhs_lifecycle_manager: Optional LHS manager for cascade updates.
             dead_time_updated_callback: Optional callback fired after dead time persistence.
             on_extraction_complete_callback: Optional callback fired after cycle extraction completes.
+            cycle_exclusion_storage: Optional storage of the cycles excluded from learning.
 
         Returns:
             A new HeatingCycleLifecycleManager for this load of the device.
@@ -127,6 +134,7 @@ class HeatingCycleLifecycleManagerFactory:
             dead_time_updated_callback=dead_time_updated_callback,
             extraction_semaphore=get_extraction_semaphore(hass),
             on_extraction_complete_callback=on_extraction_complete_callback,
+            cycle_exclusion_storage=cycle_exclusion_storage,
         )
 
         return manager
