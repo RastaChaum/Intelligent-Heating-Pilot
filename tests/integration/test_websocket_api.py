@@ -129,7 +129,13 @@ async def test_cycles_carry_values_verdicts_and_format(
     response = await _call(client, type=f"{DOMAIN}/cycles", entry_id=DEVICE_ID)
 
     result = response["result"]
-    assert result["summary"] == {"total": 3, "used": 3, "excluded": 0, "outdated": 1}
+    assert result["summary"] == {
+        "total": 3,
+        "used": 3,
+        "excluded": 0,
+        "regulation": 0,
+        "outdated": 1,
+    }
     legacy, current = result["cycles"][0], result["cycles"][1]
     assert legacy["id"] == "2026-11-20T05:00:00+00:00"
     assert legacy["outdated_format"] is True

@@ -19,8 +19,10 @@ import {
   arrivalSummary,
   climateSeries,
   contextualHour,
+  cycleBands,
   deriveState,
   filterCycles,
+  lastCycle,
   newestFirst,
   outdatedSummary,
   parseHistory,
@@ -144,6 +146,24 @@ test("cycle filters and order", () => {
   assert.deepEqual(filterCycles(cycles, "outdated").map((c) => c.id), ["a", "b"]);
   assert.equal(filterCycles(cycles, "all").length, 3);
   assert.deepEqual(newestFirst(cycles).map((c) => c.id), ["b", "c", "a"]);
+});
+
+const withRegulation = [
+  { id: "used", start_time: iso("2026-11-25T05:00Z"), end_time: iso("2026-11-25T07:00Z"), learning: { used: true, reason: "used" } },
+  { id: "idle", start_time: iso("2026-11-26T05:00Z"), end_time: iso("2026-11-26T06:00Z"), learning: { used: false, reason: "no_heating_phase" } },
+  { id: "pulse", start_time: iso("2026-11-27T15:51Z"), end_time: iso("2026-11-27T16:50Z"), learning: { used: false, reason: "regulation" } },
+];
+
+test("regulation cycles are hidden by default and listed by their own filter (#345)", () => {
+  assert.deepEqual(filterCycles(withRegulation, "all").map((c) => c.id), ["used", "idle"]);
+  assert.deepEqual(filterCycles(withRegulation, "unused").map((c) => c.id), ["idle"]);
+  assert.deepEqual(filterCycles(withRegulation, "regulation").map((c) => c.id), ["pulse"]);
+});
+
+test("the timeline and the last cycle leave regulation cycles out (#345)", () => {
+  assert.deepEqual(cycleBands(withRegulation).map((b) => b.id), ["used", "idle"]);
+  assert.equal(lastCycle(withRegulation).id, "idle");
+  assert.equal(lastCycle([withRegulation[2]]), null);
 });
 
 test("outdated summary splits pending from excluded, missing fields in a stable order", () => {
