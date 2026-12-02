@@ -28,6 +28,7 @@ from custom_components.intelligent_heating_pilot.domain.services.global_lhs_calc
 from custom_components.intelligent_heating_pilot.domain.services.learning_cycle_filter import (
     CycleLearningVerdict,
     is_learnable_cycle,
+    is_regulation_cycle,
     learning_verdict,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects import (
@@ -107,6 +108,66 @@ class TestLearningVerdict:
 
         assert calculator.extract_hour_from_cycle(cycle) in by_hour.rejected_hours
         assert by_hour.learned == {}
+
+
+def _pulse(start_temp: float = 19.76, rise: float = -0.06, **overrides: object) -> HeatingCycle:
+    """A cycle that started ``20.0 - start_temp`` below its target and never warmed the room."""
+    values: dict[str, object] = {
+        "start_temp": start_temp,
+        "end_temp": start_temp + rise,
+        "hours": 1.0,
+        "heating_phase_observed": False,
+    }
+    values.update(overrides)
+    return _cycle(**values)  # type: ignore[arg-type]
+
+
+class TestRegulationCycle:
+    """A pulse that holds the room just below its target is not a preheat (#345)."""
+
+    @pytest.mark.parametrize(
+        ("cycle", "regulation"),
+        [
+            (_pulse(), True),
+            (_pulse(start_temp=19.75), True),
+            # 20.0 - 19.5 is exactly the gap: a preheat, however short
+            (_pulse(start_temp=19.5), False),
+            (_pulse(start_temp=19.0), False),
+            # The room warmed: a short preheat, learnable, never hidden
+            (_pulse(heating_phase_observed=True, rise=0.6), False),
+            # Stored before the heating phase was recorded: nothing tells it apart
+            (_pulse(heating_phase_observed=None, disturbed=None), False),
+        ],
+    )
+    def test_regulation_cycle(self, cycle: HeatingCycle, regulation: bool) -> None:
+        assert is_regulation_cycle(cycle) is regulation
+
+    def test_gap_is_measured_on_unrounded_values(self) -> None:
+        """19.8 °C shown on the card may be 19.76 °C: the gap is 0.24 °C, not 0.2 °C."""
+        assert is_regulation_cycle(_pulse(start_temp=19.76, target_temp=20.0)) is True
+
+    @pytest.mark.parametrize(
+        ("cycle", "verdict"),
+        [
+            (_pulse(), CycleLearningVerdict.REGULATION),
+            (_pulse(start_temp=19.0), CycleLearningVerdict.NO_HEATING_PHASE),
+            (_pulse(disturbed=True), CycleLearningVerdict.DISTURBED),
+            (_pulse(excluded=True), CycleLearningVerdict.EXCLUDED),
+        ],
+    )
+    def test_verdict_keeps_the_more_important_reason_first(
+        self, cycle: HeatingCycle, verdict: CycleLearningVerdict
+    ) -> None:
+        assert learning_verdict(cycle) is verdict
+        assert is_learnable_cycle(cycle) is False
+
+    def test_regulation_cycle_is_left_out_of_the_global_slope(self) -> None:
+        preheat = _cycle(rise=1.0)
+        pulse = _pulse(start=START + timedelta(days=1), rise=0.1)
+
+        assert GlobalLHSCalculatorService().calculate_global_lhs([preheat, pulse]) == (
+            pytest.approx(0.5)
+        )
 
 
 class TestCycleRecordFormat:

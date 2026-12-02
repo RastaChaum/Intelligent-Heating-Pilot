@@ -42,6 +42,12 @@ PLATEAU_MIN_DURATION_MINUTES = 60
 # Absorbs floating-point error when comparing a temperature difference with a threshold
 # (18.2 - 18.0 is 0.19999999999999929); far below any sensor resolution.
 TEMP_FLOAT_TOLERANCE_C = 1e-6
+# A cycle that starts less than REGULATION_MAX_START_GAP_C below its target and never ends
+# its dead time is a regulation pulse: a TPI thermostat holding the room a few tenths below
+# its target heats in short pulses, each of which starts a cycle with nothing to preheat.
+# Above the static error of a TPI thermostat, below the gap of a preheat from an eco
+# setpoint (#345).
+REGULATION_MAX_START_GAP_C = 0.5
 
 # Environmental correction factors
 HUMIDITY_REFERENCE = 50.0  # Reference humidity percentage

@@ -90,20 +90,32 @@ export function deriveState({ enabled, anticipatedStart, nextSlot, now }) {
   return "unknown";
 }
 
-/** Cycles of the timeline: start, end and whether learning uses them. */
+/** Whether a cycle is a regulation pulse rather than a preheat (#345). */
+export function isRegulationCycle(cycle) {
+  return cycle.learning?.reason === "regulation";
+}
+
+/** Cycles of the timeline, regulation pulses left out: start, end and whether learning uses them. */
 export function cycleBands(cycles) {
-  return cycles.map((cycle) => ({
+  return cycles.filter((cycle) => !isRegulationCycle(cycle)).map((cycle) => ({
+    id: cycle.id,
     start: Date.parse(cycle.start_time),
     end: Date.parse(cycle.end_time),
     used: cycle.learning?.used === true,
   }));
 }
 
-/** Keep the cycles a filter of the table shows: all, not used, or older format. */
+/**
+ * Keep the cycles a filter of the table shows: all, not used, older format, or regulation.
+ * Regulation pulses are hidden from all and not used: they are listed by their own filter
+ * (#345).
+ */
 export function filterCycles(cycles, filter) {
-  if (filter === "unused") return cycles.filter((c) => !c.learning?.used);
+  if (filter === "regulation") return cycles.filter(isRegulationCycle);
   if (filter === "outdated") return cycles.filter((c) => c.outdated_format);
-  return cycles;
+  const preheats = cycles.filter((c) => !isRegulationCycle(c));
+  if (filter === "unused") return preheats.filter((c) => !c.learning?.used);
+  return preheats;
 }
 
 /** The newest first, as the table lists them. */
@@ -128,9 +140,9 @@ export function outdatedSummary(cycles) {
   };
 }
 
-/** The newest stored cycle, or null. */
+/** The newest stored cycle that is not a regulation pulse, or null. */
 export function lastCycle(cycles) {
-  return newestFirst(cycles)[0] || null;
+  return newestFirst(cycles.filter((c) => !isRegulationCycle(c)))[0] || null;
 }
 
 /** The temperature curve of a cycle from the climate history, as {t, v} points. */

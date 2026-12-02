@@ -8,13 +8,20 @@ disturbance (load shedding, safety mode) or because it never warmed the room, no
 heated slowly: a speed floor cannot tell a disturbed cycle from a genuinely slow heating
 system such as underfloor heating, and it dropped the slowest preheats, the very ones that
 teach IHP to start earlier (#255).
+
+A cycle that never warmed the room is a regulation pulse when it started just below its
+target: it is not learned from either, and the card hides it by default (#345).
 """
 
 from __future__ import annotations
 
 from enum import Enum
 
-from ..constants import LEGACY_MINIMUM_REALISTIC_LHS
+from ..constants import (
+    LEGACY_MINIMUM_REALISTIC_LHS,
+    REGULATION_MAX_START_GAP_C,
+    TEMP_FLOAT_TOLERANCE_C,
+)
 from ..value_objects import HeatingCycle
 
 
@@ -27,9 +34,33 @@ class CycleLearningVerdict(Enum):
     USED = "used"
     EXCLUDED = "excluded"
     DISTURBED = "disturbed"
+    REGULATION = "regulation"
     NO_HEATING_PHASE = "no_heating_phase"
     NO_HEATING_SLOPE = "no_heating_slope"
     LEGACY_TOO_SLOW = "legacy_too_slow"
+
+
+def is_regulation_cycle(cycle: HeatingCycle) -> bool:
+    """Tell whether a cycle is a regulation pulse rather than a preheat (#345).
+
+    A TPI thermostat holding the room a few tenths below its target heats in short pulses.
+    A pulse while the room is just past the start threshold starts a cycle that has nothing
+    to preheat and ends before the room gains enough to end its dead time. A cycle whose
+    heating phase was observed is never one, so no learnable cycle is ever hidden. A cycle
+    cached before the heating phase was recorded is not one either: nothing tells it apart.
+
+    Args:
+        cycle: The heating cycle to check.
+
+    Returns:
+        True if no heating phase was observed and the room started less than
+        REGULATION_MAX_START_GAP_C below its target.
+    """
+    start_gap = cycle.target_temp - cycle.start_temp
+    return (
+        cycle.heating_phase_observed is False
+        and start_gap < REGULATION_MAX_START_GAP_C - TEMP_FLOAT_TOLERANCE_C
+    )
 
 
 def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
@@ -37,7 +68,9 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
 
     The user's exclusion comes first: it is the one decision the user made. A cycle cached
     before its disturbance was recorded keeps the former speed floor: some of those cycles
-    were disturbed by safety mode (#223), and nothing else tells them apart.
+    were disturbed by safety mode (#223), and nothing else tells them apart. A regulation
+    pulse is named before the missing heating phase it shares with other cycles, so the
+    card can hide it (#345); a disturbance stays the more important reason.
 
     Args:
         cycle: The heating cycle to check.
@@ -53,6 +86,8 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
         return CycleLearningVerdict.LEGACY_TOO_SLOW
     if cycle.disturbed is not False:
         return CycleLearningVerdict.DISTURBED
+    if is_regulation_cycle(cycle):
+        return CycleLearningVerdict.REGULATION
     if cycle.heating_phase_observed is not True:
         return CycleLearningVerdict.NO_HEATING_PHASE
     if cycle.avg_heating_slope <= 0:
