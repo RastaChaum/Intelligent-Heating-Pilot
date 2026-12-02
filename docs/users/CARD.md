@@ -59,6 +59,7 @@ or 7 days, and the next hours:
 - an orange **bar** under the chart for each anticipation, from the anticipated start to the
   slot;
 - a **band** for each detected heating cycle: green if IHP learns from it, orange if not.
+  Regulation cycles have no band (see below).
 
 The temperature comes from the recorder: Home Assistant keeps 10 days by default.
 
@@ -84,9 +85,18 @@ not, the card says why:
 | Used | The cycle is averaged into its hour's slope, the global slope and the dead time. |
 | Excluded by you | You excluded it from learning. |
 | Disturbed | The thermostat reported load shedding or safety mode during the cycle. |
+| Regulation | The room was already within 0.5 °C of its target, and did not warm up. |
 | The room never warmed up | The room did not gain enough to end the dead time. |
 | No heating after the dead time | The room did not warm up after the dead time. |
 | Too slow for the former rule | A cycle stored in an older format, slower than 0.2 °C/h. |
+
+A thermostat driven by TPI often holds the room a few tenths below its target with short
+heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP names it a
+**regulation** cycle and does not learn from it, as it never warmed the room. The **All** and
+**Not used** filters, the timeline and the last cycle of the status leave these cycles out;
+the **Regulation (N)** filter, shown when there are some, lists them. A cycle whose room
+warmed up is never a regulation cycle, however close to the target it started. Many of them
+may mean your thermostat settles below its target: see its TPI settings.
 
 Open a cycle to see its temperature curve (dead time shaded, measured slope dotted, target
 dashed), all its values and the slope of the hour it is learned under. When the recorder no
