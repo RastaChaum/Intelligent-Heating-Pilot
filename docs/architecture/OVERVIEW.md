@@ -116,12 +116,34 @@ and uses the global slope, like an hour whose cycles were all disturbed. When no
 is learnable, the learned dead time is forgotten and the configured one applies. Exclusions
 of cycles outside the retention window are pruned at each cycle refresh.
 
+## Cycle Identification From the Temperature Response (Shadow Mode)
+
+`HeatingCycleService` draws cycles from control signals and measures them with threshold
+rules read one reading at a time (first `+0.2 °C` ends the dead time, first plateau ends the
+heating phase). A single outlier reading can decide the result. A replacement is being
+validated (#351): it reads the room, not the controller, except for the anchor.
+
+| Component | Layer | Role |
+| --- | --- | --- |
+| `RiseSegmenter` | domain service | Anchors a rise on the start of a heating demand (setpoint step up, heating mode back on, heating resumed after 30 idle minutes far enough below the target) and follows it until the room holds its target, the demand is interrupted, the 6-hour horizon or the end of the data |
+| `rise_fit` | domain service | Resamples the rise every minute (last value held) and fits a continuous piecewise-linear model: flat or falling first piece, ramp, optional plateau; hinges searched with prefix sums, variant chosen by BIC |
+| `rise_learnability` | domain service | One verdict per rise: `disturbed`, `not_identifiable` (readings, RMSE, R², amplitude), `implausible_slope` (above 3 × a reference slope), else `learnable` |
+| `ICycleIdentifier` / `RiseIdentificationService` | domain port / domain service | The three stages above, producing `HeatingRise` value objects |
+| `ShadowCycleExtractionService` | domain service | Implements `IHeatingCycleService`: returns the cycles of `HeatingCycleService` unchanged, then identifies the rises of the same history and logs both side by side; its own errors are logged and swallowed |
+| `heating_state` | domain service | Reads mode, action and disturbance presets of a heating-state record, for both services |
+
+The shadow service is wired in `heating_application.py`; nothing else knows about it. Each
+extraction period logs one INFO line comparing counts, and at DEBUG each rise with the cycles
+it overlaps. Learning, storage, the card and the API still use the current cycles; the switch
+is a later change, decided on these logs.
+
 ## Key Concepts
 
 - Global LHS: fallback heating slope computed across all valid cycles.
 - Contextual LHS: hour-specific heating slope used when enough local history exists.
 - Dead Time: startup lag excluded from the effective heating duration.
 - Cycle Cache: persisted heating-cycle history used to avoid repeated recorder scans.
+- Heating Rise: a rise of the room temperature anchored on a heating demand, whose dead time and slope are fitted on the whole rise (shadow mode, #351).
 
 ## Related Documentation
 
