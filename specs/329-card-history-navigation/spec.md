@@ -10,7 +10,7 @@ review_status: done
 
 # Feature Specification: Explore the history from the IHP card
 
-**Feature Branch**: `329-card-explore-history`
+**Feature Branch**: `feature/issue-329-card-explore-history`
 **Created**: 2026-12-02
 **Status**: Implemented
 **Input**: Maintainer feedback on the card of #329: open a sensor's history from its tile,
