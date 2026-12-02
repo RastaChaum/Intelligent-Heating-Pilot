@@ -1,7 +1,13 @@
 // Data shaping of the IHP card (#329). Pure functions: recorder history and API results in,
 // what the card draws out.
 
-import { toDate } from "./ihp-format.js";
+import { addDays, dayKey, dayStart, toDate } from "./ihp-format.js";
+
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** Hours of the future a live timeline shows at least, and at most. */
+export const FUTURE_HOURS = 12;
+export const MAX_FUTURE_HOURS = 24;
 
 export const MISSING_INFORMATION_ORDER = [
   "disturbed",
@@ -181,4 +187,83 @@ export function arrivalSummary(outcome) {
   if (!outcome.reached) return { kind: "not_reached", minutes };
   if (outcome.within_tolerance) return { kind: "on_time", minutes, early: error < 0 };
   return { kind: error < 0 ? "early" : "late", minutes };
+}
+
+/**
+ * Period of the timeline: `days` days ending now (live, with the next hours), or `days`
+ * whole calendar days ending on `anchor` ("YYYY-MM-DD"). An anchor of today or later, or
+ * none, is live. A live period stretches to an hour past the next slot, within a day.
+ */
+export function timelineWindow({ days, anchor = null, now, timeZone = undefined, nextSlot = null }) {
+  const today = dayKey(now, timeZone);
+  if (!anchor || anchor >= today) {
+    const slotEnd = Number.isFinite(nextSlot) && nextSlot > now ? nextSlot + HOUR_MS : 0;
+    const end = Math.min(Math.max(now + FUTURE_HOURS * HOUR_MS, slotEnd), now + MAX_FUTURE_HOURS * HOUR_MS);
+    return { start: now - days * DAY_MS, end, live: true, anchor: null };
+  }
+  return {
+    start: dayStart(addDays(anchor, 1 - days), timeZone),
+    end: dayStart(addDays(anchor, 1), timeZone),
+    live: false,
+    anchor,
+  };
+}
+
+/**
+ * Anchor of the period before (direction -1) or after (+1) the one shown: one period
+ * earlier or later. Live counts as ending today; reaching today goes back to live (null).
+ */
+export function shiftAnchor({ anchor = null, days, direction, today }) {
+  const next = addDays(anchor && anchor < today ? anchor : today, direction * days);
+  return next >= today ? null : next;
+}
+
+/** Period of the timeline by default: `daysNarrow` on a narrow card, else `days`. */
+export function defaultDays({ days, daysNarrow, narrow }) {
+  return narrow ? daysNarrow : days;
+}
+
+/**
+ * Value of a series at a moment: the last value at or before it on a step series, else
+ * interpolated between the points around it. Null before the first point, in a gap (a
+ * missing value) and after `until`.
+ */
+export function valueAt(points, t, { step = false, until = Infinity } = {}) {
+  if (t > until) return null;
+  let index = -1;
+  for (let i = 0; i < points.length && points[i].t <= t; i += 1) index = i;
+  if (index < 0) return null;
+  const point = points[index];
+  if (!Number.isFinite(point.v)) return null;
+  const after = points[index + 1];
+  if (step || !after || !Number.isFinite(after.v) || after.t === point.t) return point.v;
+  return point.v + ((after.v - point.v) * (t - point.t)) / (after.t - point.t);
+}
+
+/**
+ * What the timeline shows at a moment: room temperature and setpoint (until now), the
+ * cycle band and the anticipation that contain it, if any.
+ */
+export function timelineReadout({ t, now, room = [], setpoint = [], cycles = [], anticipations = [] }) {
+  return {
+    t,
+    room: valueAt(room, t, { until: now }),
+    setpoint: valueAt(setpoint, t, { step: true, until: now }),
+    cycle: cycles.find((c) => c.start <= t && t <= c.end) || null,
+    anticipation: anticipations.find((a) => a.start <= t && t <= a.slot) || null,
+  };
+}
+
+/**
+ * Cycles of a scope of the list: those overlapping the period shown ("period"), those
+ * learned under an hour of day whatever their date ("hour"), or every stored one ("all").
+ */
+export function cyclesInScope(cycles, scope, period) {
+  if (scope?.kind === "hour") return cycles.filter((c) => c.contextual_hour === scope.hour);
+  if (scope?.kind === "period" && period) {
+    return cycles.filter(
+      (c) => Date.parse(c.start_time) < period.end && Date.parse(c.end_time) > period.start,
+    );
+  }
+  return cycles;
 }

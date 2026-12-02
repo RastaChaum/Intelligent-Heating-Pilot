@@ -5,6 +5,15 @@ import { esc, fmtDay, fmtHour, fmtNumber, fmtTime } from "./ihp-format.js";
 
 const HOUR_MS = 3600 * 1000;
 
+/** Margins of the charts, in SVG units: the card maps a pointer back to a moment or hour. */
+export const TIMELINE_MARGIN = Object.freeze({ left: 34, right: 8, top: 20, bottom: 40 });
+export const HOURLY_MARGIN = Object.freeze({ left: 34, right: 8, top: 10, bottom: 22 });
+export const CURVE_MARGIN = Object.freeze({ left: 34, right: 10, top: 10, bottom: 22 });
+/** Default heights of the charts, in SVG units. */
+export const TIMELINE_HEIGHT = 230;
+export const HOURLY_HEIGHT = 170;
+export const CURVE_HEIGHT = 200;
+
 /** Map a domain interval onto a range, linearly. */
 export function linearScale(d0, d1, r0, r1) {
   const span = d1 - d0 || 1;
@@ -78,8 +87,60 @@ function extendTo(points, end) {
   return last.t < end ? [...points, { t: end, v: last.v }] : points;
 }
 
-/** Tick step in hours for a timeline spanning `hours`. */
-export function tickStepHours(hours) {
+const DEFAULT_RANGE = [15, 22];
+
+/** Temperature range of the timeline: its series and anticipation targets, padded. */
+export function timelineRange({ room = [], setpoint = [], anticipations = [] }) {
+  const temps = [
+    ...room.map((p) => p.v),
+    ...setpoint.map((p) => p.v),
+    ...anticipations.map((a) => a.target),
+  ];
+  return extent(temps, 0.5) || DEFAULT_RANGE;
+}
+
+/** Time span of a cycle curve: the cycle with a margin of a tenth, 10 minutes at least. */
+export function curveSpan(cycle) {
+  const cycleStart = Date.parse(cycle.start_time);
+  const cycleEnd = Date.parse(cycle.end_time);
+  const margin = Math.max(10 * 60 * 1000, (cycleEnd - cycleStart) * 0.1);
+  return { start: cycleStart - margin, end: cycleEnd + margin };
+}
+
+/**
+ * Temperature curve of a cycle: the recorder points within its span, else the values stored
+ * with the cycle (start, heating phase, end).
+ */
+export function curveSeries(cycle, points = []) {
+  if (points.length) {
+    const { start, end } = curveSpan(cycle);
+    return points.filter((p) => p.t >= start && p.t <= end);
+  }
+  return [
+    { t: Date.parse(cycle.start_time), v: cycle.start_temp },
+    { t: Date.parse(cycle.heating_phase_start), v: cycle.heating_phase_start_temp },
+    { t: Date.parse(cycle.heating_phase_end), v: cycle.heating_phase_end_temp },
+    { t: Date.parse(cycle.end_time), v: cycle.end_temp },
+  ];
+}
+
+/** Temperature range of a cycle curve: its points, target and start temperature, padded. */
+export function curveRange(cycle, curve) {
+  return extent([...curve.map((p) => p.v), cycle.target_temp, cycle.start_temp], 0.3) || DEFAULT_RANGE;
+}
+
+const TICK_STEPS_HOURS = [1, 2, 3, 6, 12, 24];
+const MIN_TICK_SPACING = 56;
+
+/**
+ * Tick step in hours for a timeline spanning `hours`: with the chart width, the shortest
+ * step whose ticks stay apart enough to read; without, by the span alone.
+ */
+export function tickStepHours(hours, width = null) {
+  if (Number.isFinite(width) && hours > 0) {
+    const perHour = width / hours;
+    return TICK_STEPS_HOURS.find((step) => step * perHour >= MIN_TICK_SPACING) || 24;
+  }
   if (hours <= 30) return 6;
   if (hours <= 90) return 12;
   return 24;
@@ -91,7 +152,7 @@ export function tickStepHours(hours) {
  */
 export function timelineSvg({
   width,
-  height = 230,
+  height = TIMELINE_HEIGHT,
   start,
   end,
   now,
@@ -102,16 +163,11 @@ export function timelineSvg({
   lang = "en",
   timeZone = undefined,
 }) {
-  const m = { left: 34, right: 8, top: 20, bottom: 40 };
+  const m = TIMELINE_MARGIN;
   const plotBottom = height - m.bottom;
   const laneY = plotBottom + 8;
   const x = linearScale(start, end, m.left, width - m.right);
-  const temps = [
-    ...room.map((p) => p.v),
-    ...setpoint.map((p) => p.v),
-    ...anticipations.map((a) => a.target),
-  ];
-  const [yMin, yMax] = extent(temps, 0.5) || [15, 22];
+  const [yMin, yMax] = timelineRange({ room, setpoint, anticipations });
   const y = linearScale(yMin, yMax, plotBottom, m.top);
   const inView = (t) => t >= start && t <= end;
   const clampX = (t) => x(Math.min(end, Math.max(start, t)));
@@ -131,7 +187,7 @@ export function timelineSvg({
     parts.push(`<line class="grid" x1="${m.left}" x2="${width - m.right}" y1="${ty}" y2="${ty}"/>`);
     parts.push(`<text class="axis" x="${m.left - 4}" y="${ty}" dy="3" text-anchor="end">${fmtNumber(tick, 0, lang)}°</text>`);
   }
-  const stepHours = tickStepHours((end - start) / HOUR_MS);
+  const stepHours = tickStepHours((end - start) / HOUR_MS, width - m.left - m.right);
   for (const tick of timeTicks(start, end, stepHours, timeZone)) {
     const tx = x(tick).toFixed(1);
     const label =
@@ -171,15 +227,16 @@ export function timelineSvg({
  */
 export function hourlySvg({
   width,
-  height = 170,
+  height = HOURLY_HEIGHT,
   hours = [],
   globalLhs = null,
   highlightHour = null,
+  selectedHour = null,
   lang = "en",
   idPrefix = "ihp",
   tooltip = () => "",
 }) {
-  const m = { left: 34, right: 8, top: 10, bottom: 22 };
+  const m = HOURLY_MARGIN;
   const plotBottom = height - m.bottom;
   const values = hours.map((h) => h.learned_lhs).concat([globalLhs]);
   const maxValue = Math.max(0.5, ...values.filter((v) => Number.isFinite(v))) * 1.15;
@@ -195,9 +252,14 @@ export function hourlySvg({
     parts.push(`<line class="grid" x1="${m.left}" x2="${width - m.right}" y1="${ty}" y2="${ty}"/>`);
     parts.push(`<text class="axis" x="${m.left - 4}" y="${ty}" dy="3" text-anchor="end">${fmtNumber(tick, 1, lang)}</text>`);
   }
+  if (Number.isInteger(selectedHour)) {
+    parts.push(
+      `<rect class="column selected" x="${(m.left + selectedHour * slot).toFixed(1)}" y="${m.top}" width="${slot.toFixed(1)}" height="${plotBottom - m.top}" rx="3"/>`,
+    );
+  }
   for (const h of hours) {
     const bx = m.left + h.hour * slot + (slot - barWidth) / 2;
-    const next = h.hour === highlightHour ? " next" : "";
+    const next = `${h.hour === highlightHour ? " next" : ""}${h.hour === selectedHour ? " selected" : ""}`;
     let value = h.learned_lhs;
     let cls = `bar${next}`;
     if (!Number.isFinite(value) && h.rejected && Number.isFinite(globalLhs)) {
@@ -235,29 +297,20 @@ export function hourlySvg({
  */
 export function cycleCurveSvg({
   width,
-  height = 200,
+  height = CURVE_HEIGHT,
   cycle,
   points = [],
   lang = "en",
   timeZone = undefined,
 }) {
-  const m = { left: 34, right: 10, top: 10, bottom: 22 };
+  const m = CURVE_MARGIN;
   const cycleStart = Date.parse(cycle.start_time);
   const cycleEnd = Date.parse(cycle.end_time);
-  const margin = Math.max(10 * 60 * 1000, (cycleEnd - cycleStart) * 0.1);
-  const start = cycleStart - margin;
-  const end = cycleEnd + margin;
+  const { start, end } = curveSpan(cycle);
   const phaseStart = Date.parse(cycle.heating_phase_start);
   const phaseEnd = Date.parse(cycle.heating_phase_end);
-  const stored = [
-    { t: cycleStart, v: cycle.start_temp },
-    { t: phaseStart, v: cycle.heating_phase_start_temp },
-    { t: phaseEnd, v: cycle.heating_phase_end_temp },
-    { t: cycleEnd, v: cycle.end_temp },
-  ];
-  const curve = points.length ? points.filter((p) => p.t >= start && p.t <= end) : stored;
-  const [yMin, yMax] =
-    extent([...curve.map((p) => p.v), cycle.target_temp, cycle.start_temp], 0.3) || [15, 22];
+  const curve = curveSeries(cycle, points);
+  const [yMin, yMax] = curveRange(cycle, curve);
   const x = linearScale(start, end, m.left, width - m.right);
   const y = linearScale(yMin, yMax, height - m.bottom, m.top);
   const parts = [];
@@ -283,4 +336,28 @@ export function cycleCurveSvg({
     `<line class="fitted" x1="${x(phaseStart).toFixed(1)}" y1="${y(cycle.heating_phase_start_temp).toFixed(1)}" x2="${x(phaseEnd).toFixed(1)}" y2="${y(cycle.heating_phase_end_temp).toFixed(1)}"/>`,
   );
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" width="100%" role="img">${parts.join("")}</svg>`;
+}
+
+/** Position of a moment on a time chart, in SVG units. */
+export function xOfTime(t, { width, start, end, margin }) {
+  return linearScale(start, end, margin.left, width - margin.right)(t);
+}
+
+/** Moment under a horizontal position of a time chart (SVG units), clamped to the chart. */
+export function timeAtX(px, { width, start, end, margin }) {
+  const left = margin.left;
+  const right = width - margin.right;
+  const clamped = Math.min(right, Math.max(left, px));
+  return start + ((clamped - left) / (right - left || 1)) * (end - start);
+}
+
+/** Hour (0-23) under a horizontal position of the hourly chart (SVG units). */
+export function hourAtX(px, width, margin = HOURLY_MARGIN) {
+  const slot = (width - margin.left - margin.right) / 24;
+  return Math.min(23, Math.max(0, Math.floor((px - margin.left) / slot)));
+}
+
+/** Vertical position of a value on a chart, in SVG units, with the chart's value range. */
+export function yOfValue(value, { height, margin, min, max }) {
+  return linearScale(min, max, height - margin.bottom, margin.top)(value);
 }

@@ -116,3 +116,59 @@ export function fmtWhen(value, lang = "en", timeZone = undefined, now = Date.now
   const weekday = new Intl.DateTimeFormat(lang, { weekday: "short", timeZone }).format(date);
   return `${weekday} ${time}`;
 }
+
+/** Format a date without time: "Mon 30 Nov". */
+export function fmtDate(value, lang = "en", timeZone = undefined) {
+  const date = toDate(value);
+  if (!date) return "–";
+  return new Intl.DateTimeFormat(lang, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone,
+  }).format(date);
+}
+
+/** Return the calendar day of a moment in a time zone, as "YYYY-MM-DD". */
+export function dayKey(moment, timeZone = undefined) {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone,
+  }).format(toDate(moment));
+}
+
+/** Return the calendar day `count` days after a "YYYY-MM-DD" day (before when negative). */
+export function addDays(key, count) {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + count)).toISOString().slice(0, 10);
+}
+
+/** Offset of a time zone from UTC at a moment, in milliseconds (local minus UTC). */
+function zoneOffset(moment, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).formatToParts(new Date(moment));
+  const part = (type) => Number(parts.find((p) => p.type === type).value);
+  const local = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour") % 24, part("minute"), part("second"));
+  return local - Math.floor(moment / 1000) * 1000;
+}
+
+/**
+ * Return the moment a "YYYY-MM-DD" day starts in a time zone (the browser's when undefined).
+ * The offset is read twice, so a day starting near a daylight saving change is right.
+ */
+export function dayStart(key, timeZone = undefined) {
+  const [year, month, day] = key.split("-").map(Number);
+  const midnightUtc = Date.UTC(year, month - 1, day);
+  const guess = midnightUtc - zoneOffset(midnightUtc, timeZone);
+  return midnightUtc - zoneOffset(guess, timeZone);
+}
