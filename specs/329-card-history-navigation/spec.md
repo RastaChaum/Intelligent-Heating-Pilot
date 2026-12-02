@@ -2,11 +2,15 @@
 stage: specification
 producer_agent: speckit.specify
 critical_reviewer_agent: speckit.clarify
+plan_reviewer_agent: speckit.checklist
+tasks_reviewer_agent: speckit.analyze
+implementation_reviewer_agent: speckit.review
 review_status: done
 ---
 
 # Feature Specification: Explore the history from the IHP card
 
+**Feature Branch**: `329-card-history-navigation`
 **Created**: 2026-12-02
 **Status**: Implemented
 **Input**: Maintainer feedback on the card of #329: open a sensor's history from its tile,
@@ -61,6 +65,12 @@ from the recorder history and the existing `cycles` and `slopes` commands.
 - **FR-007**: A click on an hour of the slopes chart lists the cycles learned under it,
   every day, and highlights that hour.
 - **FR-008**: New strings exist in English and French.
+
+## Out of Scope
+
+- Keeping the period picked across page reloads.
+- A free start/end range picker: the period is 24 h, 3 days or 7 days ending on a day.
+- Clicking a cycle band of the timeline to open it (a tap reads the curves on a phone).
 
 ## Success Criteria
 
