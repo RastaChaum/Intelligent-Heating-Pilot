@@ -56,7 +56,11 @@ def is_regulation_cycle(cycle: HeatingCycle) -> bool:
         True if no heating phase was observed and the room started less than
         REGULATION_MAX_START_GAP_C below its target.
     """
-    raise NotImplementedError
+    start_gap = cycle.target_temp - cycle.start_temp
+    return (
+        cycle.heating_phase_observed is False
+        and start_gap < REGULATION_MAX_START_GAP_C - TEMP_FLOAT_TOLERANCE_C
+    )
 
 
 def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
@@ -64,7 +68,9 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
 
     The user's exclusion comes first: it is the one decision the user made. A cycle cached
     before its disturbance was recorded keeps the former speed floor: some of those cycles
-    were disturbed by safety mode (#223), and nothing else tells them apart.
+    were disturbed by safety mode (#223), and nothing else tells them apart. A regulation
+    pulse is named before the missing heating phase it shares with other cycles, so the
+    card can hide it (#345); a disturbance stays the more important reason.
 
     Args:
         cycle: The heating cycle to check.
@@ -80,6 +86,8 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
         return CycleLearningVerdict.LEGACY_TOO_SLOW
     if cycle.disturbed is not False:
         return CycleLearningVerdict.DISTURBED
+    if is_regulation_cycle(cycle):
+        return CycleLearningVerdict.REGULATION
     if cycle.heating_phase_observed is not True:
         return CycleLearningVerdict.NO_HEATING_PHASE
     if cycle.avg_heating_slope <= 0:

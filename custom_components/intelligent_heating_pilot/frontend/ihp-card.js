@@ -568,9 +568,9 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const nextSlot = anticipations.map((a) => a.slot).find((s) => s > now);
     const end = Math.max(now + FUTURE_HOURS * HOUR_MS, nextSlot ? nextSlot + HOUR_MS : 0);
     const { _lang: lang, _tz: tz } = this;
-    const cycles = cycleBands(this._data.cycles?.cycles || []).map((band, i) => ({
+    const cycles = cycleBands(this._data.cycles?.cycles || []).map((band) => ({
       ...band,
-      title: this._cycleTitle(this._data.cycles.cycles[i]),
+      title: this._cycleTitle(this._cycleById(band.id)),
     }));
     const chart = timelineSvg({
       width: this._chartWidth(),
@@ -655,11 +655,13 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     if (!data.cycles.length) {
       return `<section>${header}<p class="muted">${esc(t("cycles.empty"))}</p></section>`;
     }
-    const filters = ["all", "unused", "outdated"]
+    const regulation = filterCycles(data.cycles, "regulation").length;
+    const filters = ["all", "unused", "outdated", "regulation"]
       .filter((f) => f !== "outdated" || data.summary.outdated > 0)
+      .filter((f) => f !== "regulation" || regulation > 0)
       .map(
         (f) =>
-          `<button data-action="filter" data-filter="${f}" aria-pressed="${f === this._filter}">${esc(t(`filter.${f}`))}</button>`,
+          `<button data-action="filter" data-filter="${f}" aria-pressed="${f === this._filter}">${esc(t(`filter.${f}`, { count: regulation }))}</button>`,
       )
       .join("");
     const cycles = newestFirst(filterCycles(data.cycles, this._filter));

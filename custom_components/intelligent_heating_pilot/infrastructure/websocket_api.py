@@ -273,6 +273,7 @@ def serialize_cycles(insight: CyclesInsight) -> dict[str, Any]:
             "total": len(insight.cycles),
             "used": insight.count(CycleLearningVerdict.USED),
             "excluded": insight.count(CycleLearningVerdict.EXCLUDED),
+            "regulation": insight.count(CycleLearningVerdict.REGULATION),
             "outdated": insight.outdated_count,
         },
     }
