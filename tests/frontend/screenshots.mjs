@@ -84,6 +84,58 @@ try {
   if (left) problems.push("exclude-outdated: cycles in an older format are still pending");
   await checkBrowser.close();
 }
+// Navigation, hover, sensor history, full screen and the cycles of an hour (#329 follow-up)
+{
+  const checkBrowser = await chromium.launch();
+  const expect = (ok, message) => ok || problems.push(message);
+  const card = (page, fn, arg) => page.evaluate(fn, arg);
+  const page = await checkBrowser.newPage({ viewport: { width: 1140, height: 1000 } });
+  await page.goto(`${base}?lang=en`);
+  await page.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector('[data-chart="timeline"] svg'));
+  const moreInfo = await card(page, () => new Promise((ok) => {
+    window.addEventListener("hass-more-info", (e) => ok(e.detail.entityId), { once: true });
+    window.ihpCard.shadowRoot.querySelector('[data-action="more-info"]').click();
+  }));
+  expect(moreInfo === "sensor.bedroom_next_schedule_time", `more-info: opened ${moreInfo}`);
+  const svgBox = (chart) => card(page, (key) => {
+    const r = window.ihpCard.shadowRoot.querySelector(`[data-chart="${key}"] svg`).getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  }, chart);
+  const timeline = await svgBox("timeline");
+  await page.mouse.move(timeline.x + timeline.w * 0.6, timeline.y + timeline.h * 0.5);
+  const tip = await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-chart="timeline"] .tip')?.innerText || "");
+  expect(/Room .*°C/.test(tip), `hover: no room temperature in the readout (${tip})`);
+  const rows = () => card(page, () => window.ihpCard.shadowRoot.querySelectorAll("#cycles tr.row").length);
+  const inPeriod = await rows();
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="all"]').click());
+  expect((await rows()) > inPeriod, "cycles: showing all did not list more cycles than the period");
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="period"]').click());
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="nav"][data-direction="-1"]').click());
+  await page.waitForFunction(() => window.ihpCard._anchor && window.ihpCard._data.history);
+  const label = await card(page, () => window.ihpCard.shadowRoot.querySelector(".nav .date").innerText);
+  expect(label.includes("→"), `navigation: previous period label is ${label}`);
+  expect(await card(page, () => !!window.ihpCard.shadowRoot.querySelector('[data-action="today"]')), "navigation: no way back to now");
+  const slopes = await svgBox("slopes");
+  const viewWidth = await card(page, () => window.ihpCard._charts.get("slopes").width);
+  const scale = slopes.w / viewWidth;
+  const hourSlot = (viewWidth - 34 - 8) / 24;
+  await page.mouse.click(slopes.x + (34 + hourSlot * 7.5) * scale, slopes.y + slopes.h / 2);
+  const scope = await card(page, () => window.ihpCard.shadowRoot.querySelector(".scope.hour")?.innerText || "");
+  expect(scope.includes("07:00"), `hour: clicking 07:00 did not list its cycles (${scope})`);
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="zoom"][data-zoom="timeline"]').click());
+  const zoomed = await card(page, () => {
+    const dialog = window.ihpCard.shadowRoot.getElementById("zoom");
+    return dialog.open && !!dialog.querySelector('[data-chart="timeline-zoom"] svg');
+  });
+  expect(zoomed, "full screen: the timeline did not open full screen");
+  await page.close();
+  const phone = await checkBrowser.newPage({ viewport: { width: 414, height: 900 } });
+  await phone.goto(`${base}?lang=en&width=390`);
+  await phone.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector('[data-chart="timeline"] svg'));
+  const days = await phone.evaluate(() => window.ihpCard._days);
+  expect(days === 1, `phone: the timeline shows ${days} days by default`);
+  await checkBrowser.close();
+}
 if (problems.length) {
   console.error(problems.join("\n"));
   server.close();
