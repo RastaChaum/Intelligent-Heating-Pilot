@@ -1,0 +1,262 @@
+"""pytest-bdd step definitions for the identification of heating rises (#351).
+
+Builds a climate history as the recorder keeps it (heating states, targets, a sensor rounding
+to 0.1 °C), runs the real RiseIdentificationService on it, and compares with the current
+HeatingCycleService where a scenario says so.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from pytest_bdd import given, parsers, scenarios, then, when
+
+from custom_components.intelligent_heating_pilot.domain.services.heating_cycle_service import (
+    HeatingCycleService,
+)
+from custom_components.intelligent_heating_pilot.domain.services.learning_cycle_filter import (
+    is_learnable_cycle,
+)
+from custom_components.intelligent_heating_pilot.domain.services.rise_identification_service import (
+    RiseIdentificationService,
+)
+from custom_components.intelligent_heating_pilot.domain.services.shadow_cycle_extraction_service import (
+    ShadowCycleExtractionService,
+)
+from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
+    AnchorKind,
+    RiseEnd,
+)
+from tests.unit.domain.fixtures import ClimateHistoryBuilder, ramp
+
+scenarios("cycle_identification_from_rise.feature")
+
+DEVICE_ID = "climate.living_room"
+DAY = datetime(2026, 11, 28, tzinfo=UTC)
+END_OF_DAY_MINUTE = 24 * 60 - 1
+# A TPI thermostat reports its heating state every few minutes while it heats
+STATE_INTERVAL_MINUTES = 10
+ANCHOR_KINDS = {
+    "a setpoint step up": AnchorKind.SETPOINT_STEP_UP,
+    "the heating mode back on": AnchorKind.HEATING_MODE_ON,
+}
+
+
+def _minute(clock: str) -> float:
+    """Minutes since midnight of an HH:MM or HH:MM:SS time."""
+    parts = [int(part) for part in clock.split(":")]
+    seconds = parts[2] if len(parts) == 3 else 0
+    return parts[0] * 60 + parts[1] + seconds / 60
+
+
+@pytest.fixture
+def rise_context() -> dict[str, Any]:
+    """Shared context: the history being built and the results."""
+    return {"history": ClimateHistoryBuilder(DAY, DEVICE_ID), "target": None}
+
+
+def _heat(history: ClimateHistoryBuilder, first: float, last: float) -> None:
+    """Heating states reported by a thermostat heating from first to last."""
+    minute = first
+    while minute <= last:
+        history.state(minute, action="heating")
+        minute += STATE_INTERVAL_MINUTES
+
+
+# ---------------------------------------------------------------------------
+# GIVEN
+# ---------------------------------------------------------------------------
+
+
+@given(
+    parsers.parse(
+        "the living room of 2026-11-28, at {temp:g} °C with its thermostat at {target:g} °C"
+    )
+)
+def given_living_room(rise_context: dict[str, Any], temp: float, target: float) -> None:
+    history = rise_context["history"]
+    history.state(_minute("04:00")).target(_minute("04:00"), target).indoor(_minute("04:00"), temp)
+    rise_context["target"] = target
+
+
+@given(parsers.parse("the target steps up to {target:g} °C at {clock}"))
+def given_target_step(rise_context: dict[str, Any], target: float, clock: str) -> None:
+    rise_context["history"].target(_minute(clock), target)
+    rise_context["target"] = target
+    _heat(rise_context["history"], _minute(clock), _minute("09:30"))
+
+
+@given(
+    parsers.parse(
+        "a single {outlier:g} °C reading at {clock}, back to {temp:g} °C forty seconds later"
+    )
+)
+def given_outlier(rise_context: dict[str, Any], outlier: float, clock: str, temp: float) -> None:
+    minute = _minute(clock)
+    rise_context["history"].indoor(minute, outlier).indoor(minute + 40 / 60, temp)
+
+
+@given(
+    parsers.parse(
+        "the room stays at {temp:g} °C until {clock}, then warms by {slope:g} °C per hour"
+    )
+)
+def given_rise(rise_context: dict[str, Any], temp: float, clock: str, slope: float) -> None:
+    curve = ramp(temp, _minute(clock), slope)
+    rise_context["history"].indoor_curve(int(_minute("05:33")), int(_minute("09:30")), curve)
+
+
+@given(parsers.parse("a room at {temp:g} °C whose thermostat targets {target:g} °C and stays idle"))
+def given_idle_room(rise_context: dict[str, Any], temp: float, target: float) -> None:
+    history = rise_context["history"]
+    history.state(_minute("08:00")).target(_minute("08:00"), target).indoor(_minute("08:00"), temp)
+    rise_context["target"] = target
+    rise_context["start_temp"] = temp
+
+
+@given(parsers.parse("the sun warms the room by {gain:g} °C over {hours:d} hours from {clock}"))
+def given_sun(rise_context: dict[str, Any], gain: float, hours: int, clock: str) -> None:
+    start = _minute(clock)
+    curve = ramp(rise_context["start_temp"], start, gain / hours)
+    rise_context["history"].indoor_curve(int(start), int(start + hours * 60), curve)
+
+
+@given(parsers.parse("a window is opened at {clock} and the thermostat switches off"))
+def given_window_opened(rise_context: dict[str, Any], clock: str) -> None:
+    rise_context["history"].state(_minute(clock), action="off", mode="off")
+    rise_context["window_opened"] = _minute(clock)
+
+
+@given(
+    parsers.parse(
+        "the room cools to {temp:g} °C by {clock}, when the window is closed and the "
+        "thermostat heats again"
+    )
+)
+def given_window_closed(rise_context: dict[str, Any], temp: float, clock: str) -> None:
+    opened, closed = rise_context["window_opened"], _minute(clock)
+    start = rise_context["start_temp"]
+    rate = (start - temp) / (closed - opened)
+    rise_context["history"].indoor_curve(
+        int(opened), int(closed), lambda minute: start - (minute - opened) * rate
+    )
+    _heat(rise_context["history"], closed, _minute("13:00"))
+    rise_context["cooled_to"] = temp
+
+
+@given(parsers.parse("the room warms by {slope:g} °C per hour from {clock}"))
+def given_warms_from(rise_context: dict[str, Any], slope: float, clock: str) -> None:
+    curve = ramp(rise_context["cooled_to"], _minute(clock), slope)
+    rise_context["history"].indoor_curve(int(_minute(clock)), int(_minute("13:00")), curve)
+
+
+# ---------------------------------------------------------------------------
+# WHEN
+# ---------------------------------------------------------------------------
+
+
+def _window() -> tuple[datetime, datetime]:
+    return DAY, DAY + timedelta(minutes=END_OF_DAY_MINUTE)
+
+
+@when("IHP identifies the heating rises")
+def when_identify(rise_context: dict[str, Any]) -> None:
+    start, end = _window()
+    history = rise_context["history"].build()
+    rise_context["history_set"] = history
+    rise_context["rises"] = asyncio.run(
+        RiseIdentificationService().identify_rises(DEVICE_ID, history, start, end)
+    )
+
+
+@when("IHP extracts the heating cycles with the shadow identification")
+def when_extract_with_shadow(
+    rise_context: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    start, end = _window()
+    history = rise_context["history"].build()
+    shadow = ShadowCycleExtractionService(HeatingCycleService(), RiseIdentificationService())
+    with caplog.at_level(logging.INFO):
+        rise_context["cycles"] = asyncio.run(
+            shadow.extract_heating_cycles(DEVICE_ID, history, start, end)
+        )
+    rise_context["current_cycles"] = asyncio.run(
+        HeatingCycleService().extract_heating_cycles(DEVICE_ID, history, start, end)
+    )
+    rise_context["log"] = caplog.text
+
+
+# ---------------------------------------------------------------------------
+# THEN
+# ---------------------------------------------------------------------------
+
+
+def _only_rise(rise_context: dict[str, Any]) -> Any:
+    rises = rise_context["rises"]
+    assert len(rises) == 1, rises
+    return rises[0]
+
+
+@then(parsers.parse("there is 1 rise, anchored at {clock} on {kind}"))
+def then_one_rise(rise_context: dict[str, Any], clock: str, kind: str) -> None:
+    rise = _only_rise(rise_context)
+    assert rise.anchor_time == DAY + timedelta(minutes=_minute(clock))
+    assert rise.segment.anchor_kind is ANCHOR_KINDS[kind]
+
+
+@then("there is no rise")
+def then_no_rise(rise_context: dict[str, Any]) -> None:
+    assert rise_context["rises"] == []
+
+
+@then(
+    parsers.parse("the rise has a dead time of {minutes:d} minutes, within {tolerance:d} minutes")
+)
+def then_dead_time(rise_context: dict[str, Any], minutes: int, tolerance: int) -> None:
+    fit = _only_rise(rise_context).fit
+    assert fit is not None
+    assert fit.dead_time_minutes == pytest.approx(minutes, abs=tolerance)
+
+
+@then(parsers.parse("the rise has a heating slope of {slope:g} °C/h, within {tolerance:g} °C/h"))
+def then_slope(rise_context: dict[str, Any], slope: float, tolerance: float) -> None:
+    fit = _only_rise(rise_context).fit
+    assert fit is not None
+    assert fit.slope_per_hour == pytest.approx(slope, abs=tolerance)
+
+
+@then("the rise ends when the room reaches its target")
+def then_target_reached(rise_context: dict[str, Any]) -> None:
+    assert _only_rise(rise_context).segment.end_reason is RiseEnd.TARGET_REACHED
+
+
+@then("the rise is learnable")
+def then_learnable(rise_context: dict[str, Any]) -> None:
+    rise = _only_rise(rise_context)
+    assert rise.learnable, rise
+
+
+@then("the current extraction does not learn from that morning")
+def then_current_rejects(rise_context: dict[str, Any]) -> None:
+    start, end = _window()
+    cycles = asyncio.run(
+        HeatingCycleService().extract_heating_cycles(
+            DEVICE_ID, rise_context["history_set"], start, end
+        )
+    )
+    assert cycles, "the current extraction finds the cycle"
+    assert not any(is_learnable_cycle(cycle) for cycle in cycles)
+
+
+@then("the extracted cycles are those of the current extraction")
+def then_cycles_unchanged(rise_context: dict[str, Any]) -> None:
+    assert rise_context["cycles"] == rise_context["current_cycles"]
+
+
+@then(parsers.parse("the shadow identification of {count:d} rise is logged"))
+def then_shadow_logged(rise_context: dict[str, Any], count: int) -> None:
+    assert f": {count} rises (" in rise_context["log"]
