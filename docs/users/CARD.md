@@ -17,7 +17,8 @@ reload the browser page (or restart the companion app) once.
 
 1. Open a dashboard, then **Edit dashboard › Add card**.
 2. Search for **Intelligent Heating Pilot** and pick it.
-3. Choose the IHP device, the timeline period and the sections to show.
+3. Choose the IHP device, the timeline period (on a phone and otherwise) and the sections
+   to show.
 
 ![The card editor](images/card-editor-en.png)
 
@@ -27,6 +28,7 @@ In YAML:
 type: custom:intelligent-heating-pilot-card
 entry_id: 01JD...        # the IHP device; the first one is used when omitted
 days: 3                  # timeline period: 1, 3 or 7
+days_narrow: 1           # timeline period on a card narrower than 640 px (a phone)
 show_status: true
 show_timeline: true
 show_slopes: true
@@ -47,19 +49,34 @@ preheat** IHP drove arrived (or why it does not count), the dead time and the la
 See [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels). The chip next to the device name says whether IHP is **waiting**,
 **preheating** (between the anticipated start and the slot) or **disabled**.
 
+Click a tile to open the Home Assistant dialog of its sensor, with its history, as on any
+entity card. The last preheat opens the prediction confidence, which measures it; the last
+cycle opens that cycle.
+
 When IHP is driving a slot itself (Climate Scheduler, ha-chauffage, native schedules with
 direct control, wake-up sources), the card says which slot and what it applied.
 
 ### Timeline
 
-The room temperature (solid line) and the setpoint (dashed), over the last 24 hours, 3 days
-or 7 days, and the next hours:
+The room temperature (solid line) and the setpoint (dashed), over 24 hours, 3 days or 7
+days. By default the card shows the last 24 hours on a phone (any card narrower than about
+640 px) and the last 3 days otherwise, with the next hours: see `days_narrow` and `days`.
 
 - **◆ / ◇** a slot that came due / the next slot;
 - an orange **bar** under the chart for each anticipation, from the anticipated start to the
   slot;
 - a **band** for each detected heating cycle: green if IHP learns from it, orange if not.
   Regulation cycles have no band (see below).
+
+Move the pointer over the chart, or touch it and slide sideways on a phone, to read the
+time, the room temperature and the setpoint under it, and the cycle or anticipation there.
+
+**‹** and **›** show the period before or after, one period at a time (one day in 24 h).
+Click the date to pick the last day shown in a calendar. A period you navigate to covers
+whole days; **Back to now** returns to the live period, which **Live** marks.
+
+The full-screen button next to the title opens the chart over the whole window, with the
+same controls. On a phone, turn it sideways for a wider chart.
 
 The temperature comes from the recorder: Home Assistant keeps 10 days by default.
 
@@ -74,9 +91,15 @@ hour nearest to its end, exactly as IHP learns it.
 - The hour of the next slot is highlighted.
 - An hour without a bar has no cycle: it uses the global slope.
 
+Move the pointer over an hour to read its slope and its cycles. **Click an hour** to list,
+below, every cycle learned under it, whatever its date, used or not: the cycles that make
+its slope, or the ones that got it rejected. Click it again, or **Back to the period
+shown**, to go back. This chart also opens full screen.
+
 ### Heating cycles
 
-Every stored cycle, newest first: start, duration, start and end temperatures, target,
+The cycles of the period the timeline shows, newest first; **Show all** lists every stored
+cycle, and clicking an hour of the slopes chart lists that hour's. For each: start, duration, start and end temperatures, target,
 heating slope, dead time, outdoor temperature, and whether IHP learns from it. When it does
 not, the card says why:
 
@@ -99,7 +122,7 @@ warmed up is never a regulation cycle, however close to the target it started. M
 may mean your thermostat settles below its target: see its TPI settings.
 
 Open a cycle to see its temperature curve (dead time shaded, measured slope dotted, target
-dashed), all its values and the slope of the hour it is learned under. When the recorder no
+dashed; move the pointer over it to read the temperature), all its values and the slope of the hour it is learned under. When the recorder no
 longer has the cycle, the card draws it from its stored values and says so.
 
 ![Details of a cycle](images/card-details-en.png)
@@ -151,7 +174,7 @@ other users see the buttons replaced by a note.
 ## Phone and language
 
 The card follows your Home Assistant language (English or French) and theme. At phone width
-the tiles go to two columns and the cycle table becomes a list.
+the tiles go to two columns, the timeline shows 24 hours and the cycle table becomes a list.
 
 ![The card at phone width, in French, dark theme](images/card-phone-fr-dark.png)
 

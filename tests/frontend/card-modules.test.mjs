@@ -4,15 +4,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  HOURLY_MARGIN,
+  TIMELINE_MARGIN,
+  curveSeries,
   extent,
+  hourAtX,
   hourlySvg,
   linePath,
   linearScale,
   niceTicks,
   tickStepHours,
+  timeAtX,
   timeTicks,
   timelineSvg,
   cycleCurveSvg,
+  xOfTime,
 } from "../../custom_components/intelligent_heating_pilot/frontend/ihp-charts.js";
 import {
   anticipationsFromHistory,
@@ -20,15 +26,24 @@ import {
   climateSeries,
   contextualHour,
   cycleBands,
+  cyclesInScope,
+  defaultDays,
   deriveState,
   filterCycles,
   lastCycle,
   newestFirst,
   outdatedSummary,
   parseHistory,
+  shiftAnchor,
+  timelineReadout,
+  timelineWindow,
+  valueAt,
   withCurrentAnticipation,
 } from "../../custom_components/intelligent_heating_pilot/frontend/ihp-data.js";
 import {
+  addDays,
+  dayKey,
+  dayStart,
   esc,
   fmtDuration,
   fmtHour,
@@ -269,4 +284,142 @@ test("arrivalSummary tells how a measured preheat arrived (#301)", () => {
     arrivalSummary(outcome({ error_minutes: 3, counts: false, exclusion_reason: "user_change" })),
     { kind: "left_out", minutes: 3, reason: "user_change" },
   );
+});
+
+const PARIS = "Europe/Paris";
+const HOUR = 3600e3;
+
+test("calendar days are read and started in the time zone, across daylight saving", () => {
+  assert.equal(dayKey(Date.parse("2026-12-01T23:30:00Z"), PARIS), "2026-12-02");
+  assert.equal(dayKey(Date.parse("2026-12-01T23:30:00Z"), UTC), "2026-12-01");
+  assert.equal(addDays("2026-12-30", 3), "2027-01-02");
+  assert.equal(addDays("2026-03-01", -1), "2026-02-28");
+  assert.equal(dayStart("2026-12-02", PARIS), Date.parse("2026-12-01T23:00:00Z"));
+  assert.equal(dayStart("2026-07-14", PARIS), Date.parse("2026-07-13T22:00:00Z"));
+  assert.equal(dayStart("2026-03-29", PARIS), Date.parse("2026-03-28T23:00:00Z"));
+  assert.equal(dayStart("2026-03-30", PARIS), Date.parse("2026-03-29T22:00:00Z"));
+  assert.equal(dayStart("2026-10-25", PARIS), Date.parse("2026-10-24T22:00:00Z"));
+  assert.equal(dayStart("2026-10-26", PARIS), Date.parse("2026-10-25T23:00:00Z"));
+});
+
+test("a live period ends in the next hours, past the next slot within a day", () => {
+  const now = Date.parse("2026-12-02T10:00:00Z");
+  const live = timelineWindow({ days: 1, now, timeZone: UTC });
+  assert.deepEqual(live, { start: now - 24 * HOUR, end: now + 12 * HOUR, live: true, anchor: null });
+  assert.equal(timelineWindow({ days: 1, now, timeZone: UTC, nextSlot: now + 15 * HOUR }).end, now + 16 * HOUR);
+  assert.equal(timelineWindow({ days: 1, now, timeZone: UTC, nextSlot: now + 30 * HOUR }).end, now + 24 * HOUR);
+  assert.equal(timelineWindow({ days: 3, anchor: "2026-12-02", now, timeZone: UTC }).live, true);
+});
+
+test("an anchored period covers whole days ending on its anchor", () => {
+  const now = Date.parse("2026-12-02T10:00:00Z");
+  assert.deepEqual(timelineWindow({ days: 1, anchor: "2026-11-30", now, timeZone: PARIS }), {
+    start: Date.parse("2026-11-29T23:00:00Z"),
+    end: Date.parse("2026-11-30T23:00:00Z"),
+    live: false,
+    anchor: "2026-11-30",
+  });
+  const three = timelineWindow({ days: 3, anchor: "2026-11-30", now, timeZone: UTC });
+  assert.equal(three.start, Date.parse("2026-11-28T00:00:00Z"));
+  assert.equal(three.end, Date.parse("2026-12-01T00:00:00Z"));
+});
+
+test("previous and next move by one period, and reaching today goes back to live", () => {
+  const today = "2026-12-02";
+  assert.equal(shiftAnchor({ anchor: null, days: 1, direction: -1, today }), "2026-12-01");
+  assert.equal(shiftAnchor({ anchor: "2026-12-01", days: 1, direction: -1, today }), "2026-11-30");
+  assert.equal(shiftAnchor({ anchor: "2026-12-01", days: 1, direction: 1, today }), null);
+  assert.equal(shiftAnchor({ anchor: null, days: 3, direction: -1, today }), "2026-11-29");
+  assert.equal(shiftAnchor({ anchor: "2026-11-29", days: 7, direction: 1, today }), null);
+  assert.equal(shiftAnchor({ anchor: null, days: 1, direction: 1, today }), null);
+});
+
+test("a narrow card shows its own period by default", () => {
+  assert.equal(defaultDays({ days: 3, daysNarrow: 1, narrow: true }), 1);
+  assert.equal(defaultDays({ days: 3, daysNarrow: 1, narrow: false }), 3);
+});
+
+test("a series is read at a moment: stepped, interpolated, null outside or in a gap", () => {
+  const points = [{ t: 0, v: 10 }, { t: 10, v: 20 }, { t: 20, v: null }, { t: 30, v: 5 }];
+  assert.equal(valueAt(points, -1), null);
+  assert.equal(valueAt(points, 5), 15);
+  assert.equal(valueAt(points, 5, { step: true }), 10);
+  assert.equal(valueAt(points, 12), 20);
+  assert.equal(valueAt(points, 25), null);
+  assert.equal(valueAt(points, 40), 5);
+  assert.equal(valueAt(points, 40, { until: 35 }), null);
+  assert.equal(valueAt([], 1), null);
+});
+
+test("the timeline readout gives temperatures until now, and the cycle and anticipation under it", () => {
+  const room = [{ t: 0, v: 18 }, { t: 100, v: 19 }];
+  const setpoint = [{ t: 0, v: 17 }, { t: 50, v: 20 }];
+  const cycles = [{ id: "c", start: 40, end: 90 }];
+  const anticipations = [{ start: 120, slot: 150 }];
+  const at60 = timelineReadout({ t: 60, now: 110, room, setpoint, cycles, anticipations });
+  assert.equal(at60.room, 18.6);
+  assert.equal(at60.setpoint, 20);
+  assert.equal(at60.cycle.id, "c");
+  assert.equal(at60.anticipation, null);
+  const at130 = timelineReadout({ t: 130, now: 110, room, setpoint, cycles, anticipations });
+  assert.equal(at130.room, null);
+  assert.equal(at130.setpoint, null);
+  assert.equal(at130.anticipation.slot, 150);
+});
+
+test("the cycle list covers the period shown, an hour of day, or everything", () => {
+  const list = [
+    { id: "a", start_time: iso("2026-11-29T05:00Z"), end_time: iso("2026-11-29T07:00Z"), contextual_hour: 7 },
+    { id: "b", start_time: iso("2026-11-30T23:30Z"), end_time: iso("2026-12-01T00:30Z"), contextual_hour: 0 },
+    { id: "c", start_time: iso("2026-12-01T05:00Z"), end_time: iso("2026-12-01T07:00Z"), contextual_hour: 7 },
+  ];
+  const period = { start: Date.parse("2026-12-01T00:00Z"), end: Date.parse("2026-12-02T00:00Z") };
+  assert.deepEqual(cyclesInScope(list, { kind: "period" }, period).map((c) => c.id), ["b", "c"]);
+  assert.deepEqual(cyclesInScope(list, { kind: "hour", hour: 7 }, period).map((c) => c.id), ["a", "c"]);
+  assert.equal(cyclesInScope(list, { kind: "all" }, period).length, 3);
+});
+
+test("a pointer maps back to the moment or hour under it", () => {
+  const geometry = { width: 600, start: 1000, end: 2000, margin: TIMELINE_MARGIN };
+  assert.equal(timeAtX(xOfTime(1500, geometry), geometry), 1500);
+  assert.equal(timeAtX(0, geometry), 1000);
+  assert.equal(timeAtX(9999, geometry), 2000);
+  const slot = (600 - HOURLY_MARGIN.left - HOURLY_MARGIN.right) / 24;
+  assert.equal(hourAtX(HOURLY_MARGIN.left + slot * 8.5, 600), 8);
+  assert.equal(hourAtX(0, 600), 0);
+  assert.equal(hourAtX(600, 600), 23);
+});
+
+test("timeline ticks get closer on a wider chart", () => {
+  assert.equal(tickStepHours(24, 330), 6);
+  assert.equal(tickStepHours(24, 1060), 2);
+  assert.equal(tickStepHours(168, 1060), 12);
+  assert.equal(tickStepHours(36, 20), 24);
+});
+
+test("the hourly chart outlines the selected hour", () => {
+  const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, learned_lhs: hour === 8 ? 1 : null }));
+  const svg = hourlySvg({ width: 600, hours, globalLhs: 0.9, selectedHour: 8 });
+  assert.match(svg, /class="column selected"/);
+  assert.match(svg, /class="bar selected"/);
+  assert.doesNotMatch(hourlySvg({ width: 600, hours, globalLhs: 0.9 }), /selected/);
+});
+
+test("a cycle curve uses the recorder points within its span, else its stored values", () => {
+  const cycle = {
+    start_time: "2026-11-30T05:00:00Z",
+    end_time: "2026-11-30T07:00:00Z",
+    heating_phase_start: "2026-11-30T05:20:00Z",
+    heating_phase_end: "2026-11-30T07:00:00Z",
+    start_temp: 17,
+    heating_phase_start_temp: 17.2,
+    heating_phase_end_temp: 19,
+    end_temp: 19,
+  };
+  assert.deepEqual(curveSeries(cycle).map((p) => p.v), [17, 17.2, 19, 19]);
+  const points = [
+    { t: Date.parse("2026-11-30T03:00:00Z"), v: 16 },
+    { t: Date.parse("2026-11-30T06:00:00Z"), v: 18 },
+  ];
+  assert.deepEqual(curveSeries(cycle, points).map((p) => p.v), [18]);
 });

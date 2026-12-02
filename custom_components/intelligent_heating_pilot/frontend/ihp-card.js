@@ -15,7 +15,25 @@ import {
   resetLearning,
   setCyclesExcluded,
 } from "./ihp-api.js";
-import { cycleCurveSvg, hourlySvg, timelineSvg } from "./ihp-charts.js";
+import {
+  CURVE_HEIGHT,
+  CURVE_MARGIN,
+  HOURLY_HEIGHT,
+  HOURLY_MARGIN,
+  TIMELINE_HEIGHT,
+  TIMELINE_MARGIN,
+  curveRange,
+  curveSeries,
+  curveSpan,
+  cycleCurveSvg,
+  hourAtX,
+  hourlySvg,
+  timeAtX,
+  timelineRange,
+  timelineSvg,
+  xOfTime,
+  yOfValue,
+} from "./ihp-charts.js";
 import {
   anticipationsFromHistory,
   arrivalSummary,
@@ -23,16 +41,25 @@ import {
   contextualHour,
   curvePoints,
   cycleBands,
+  cyclesInScope,
+  defaultDays,
   deriveState,
   filterCycles,
   lastCycle,
   newestFirst,
   outdatedSummary,
   parseHistory,
+  shiftAnchor,
+  timelineReadout,
+  timelineWindow,
+  valueAt,
   withCurrentAnticipation,
 } from "./ihp-data.js";
 import {
+  addDays,
+  dayKey,
   esc,
+  fmtDate,
   fmtDateTime,
   fmtDuration,
   fmtHour,
@@ -52,6 +79,7 @@ import { CARD_STYLES } from "./ihp-styles.js";
 export const CARD_TYPE = "intelligent-heating-pilot-card";
 export const DEFAULT_CONFIG = {
   days: 3,
+  days_narrow: 1,
   show_status: true,
   show_timeline: true,
   show_slopes: true,
@@ -61,9 +89,26 @@ const NARROW_WIDTH = 640;
 const REFRESH_MS = 5 * 60 * 1000;
 const RELOAD_DEBOUNCE_MS = 2000;
 const RESET_RELOAD_MS = 5000;
-const FUTURE_HOURS = 12;
 const PAGE_SIZE = 25;
-const HOUR_MS = 3600 * 1000;
+const PERIODS = [1, 3, 7];
+const ZOOM_CHROME_PX = 190;
+const ZOOM_MIN_HEIGHT = 240;
+const DIALOG_PADDING_PX = 36;
+
+// Material Design Icons paths (Apache 2.0), as Home Assistant draws them
+const ICONS = {
+  previous: "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z",
+  next: "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
+  calendar:
+    "M19,19H5V8H19M16,1V3H8V1H6V3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H18V1M17,12H12V17H17V12Z",
+  fullscreen: "M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z",
+  close:
+    "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  history: "M16,11.78L20.24,4.45L21.97,5.45L16.74,14.5L10.23,10.75L5.46,19H22V21H2V3H4V17.54L9.5,8L16,11.78Z",
+};
+
+const icon = (name) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
 class IntelligentHeatingPilotCard extends HTMLElement {
   constructor() {
@@ -76,18 +121,32 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._shown = PAGE_SIZE;
     this._busy = false;
     this._watched = new Map();
+    this._daysOverride = null;
+    this._anchor = null;
+    this._scope = null;
+    this._zoom = null;
+    this._charts = new Map();
     this.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${CARD_STYLES}</style><ha-card><div id="root"></div></ha-card>
-      <dialog id="details"></dialog><dialog id="confirm"></dialog>`;
+      <dialog id="details"></dialog><dialog id="confirm"></dialog><dialog id="zoom" class="zoom"></dialog>`;
     this._root = this.shadowRoot.getElementById("root");
     this._details = this.shadowRoot.getElementById("details");
     this._confirm = this.shadowRoot.getElementById("confirm");
-    for (const node of [this._root, this._details, this._confirm]) {
+    this._zoomDialog = this.shadowRoot.getElementById("zoom");
+    for (const node of [this._root, this._details, this._confirm, this._zoomDialog]) {
       node.addEventListener("click", (event) => this._onClick(event));
+      node.addEventListener("change", (event) => this._onChange(event));
+      node.addEventListener("pointermove", (event) => this._onPointer(event));
+      node.addEventListener("pointerdown", (event) => this._onPointer(event));
+      node.addEventListener("pointerleave", (event) => this._onPointerLeave(event), true);
     }
     this._details.addEventListener("close", () => {
       this._dialog = null;
     });
+    this._zoomDialog.addEventListener("close", () => {
+      this._zoom = null;
+    });
+    this._onWindowResize = () => this._renderZoom();
   }
 
   static getConfigElement() {
@@ -138,12 +197,15 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._observer = new ResizeObserver((entries) => {
       const width = Math.round(entries[0].contentRect.width);
       if (Math.abs(width - this._width) > 8) {
+        const days = this._days;
         this._width = width;
-        this._render();
+        if (days !== this._days) this._reloadHistory();
+        else this._render();
       }
     });
     this._observer.observe(this);
     this._timer = setInterval(() => this._load({ quiet: true }), REFRESH_MS);
+    window.addEventListener("resize", this._onWindowResize);
     if (this._hass && !this._data.loaded) this._load();
   }
 
@@ -151,6 +213,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._observer?.disconnect();
     clearInterval(this._timer);
     clearTimeout(this._reloadTimer);
+    window.removeEventListener("resize", this._onWindowResize);
   }
 
   // ---------------------------------------------------------------- data
@@ -189,6 +252,49 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     return this._hass?.user?.is_admin === true;
   }
 
+  /** Whether the card is as narrow as a phone: the cycle table becomes a list. */
+  get _narrow() {
+    const width = this._width || this.clientWidth || window.innerWidth || NARROW_WIDTH;
+    return width < NARROW_WIDTH;
+  }
+
+  /** Days of the timeline: the user's pick, else the configured period for this width. */
+  get _days() {
+    if (this._daysOverride) return this._daysOverride;
+    return defaultDays({
+      days: Number(this._config.days),
+      daysNarrow: Number(this._config.days_narrow),
+      narrow: this._narrow,
+    });
+  }
+
+  get _today() {
+    return dayKey(Date.now(), this._tz);
+  }
+
+  /** Period the timeline shows and the cycle list filters on by default. */
+  _period(now = Date.now()) {
+    const slot = toDate(this._state("next_schedule_time")?.state);
+    return timelineWindow({
+      days: this._days,
+      anchor: this._anchor,
+      now,
+      timeZone: this._tz,
+      nextSlot: slot ? slot.getTime() : null,
+    });
+  }
+
+  _periodKey() {
+    return `${this._days}|${this._anchor || "live"}`;
+  }
+
+  /** Scope of the cycle list: the period shown by default, everything without a timeline. */
+  get _cycleScope() {
+    const scope = this._scope || { kind: "period" };
+    if (scope.kind === "period" && !this._config.show_timeline) return { kind: "all" };
+    return scope;
+  }
+
   _state(key) {
     const entityId = this._instance?.entities?.[key];
     return entityId ? this._hass?.states?.[entityId] : undefined;
@@ -223,19 +329,21 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       const instance = this._instance;
       if (instance?.loaded) {
         const id = instance.entry_id;
+        const kept = this._data.history;
+        const reuse = kept && !kept.live && kept.key === this._periodKey();
         const [cycles, slopes, preheats, history] = await Promise.all([
           getCycles(this._hass, id),
           getSlopes(this._hass, id),
           getPreheats(this._hass, id),
-          this._loadHistory(instance),
+          reuse ? kept : this._loadHistory(instance),
         ]);
         Object.assign(this._data, {
           cycles,
           slopes,
           preheats: preheats.preheats,
           outcomes: preheats.outcomes || [],
-          history,
         });
+        if (!history || history.key === this._periodKey()) this._data.history = history;
       }
       this._data.error = null;
       this._watchedChanged();
@@ -252,22 +360,37 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     if (!this._config.show_timeline) return null;
     const climate = instance.climate_entity;
     const anticipated = instance.entities?.anticipated_start_time;
-    const end = Date.now();
-    const start = end - this._config.days * 24 * HOUR_MS;
+    const now = Date.now();
+    const { start, end, live } = this._period(now);
+    const key = this._periodKey();
     try {
       const result = await fetchHistory(
         this._hass,
         [climate, anticipated].filter(Boolean),
         start,
-        end,
+        Math.min(end, now),
       );
       return {
-        start,
+        key,
+        live,
         climate: climateSeries(parseHistory(result, climate)),
         anticipations: anticipationsFromHistory(parseHistory(result, anticipated)),
       };
     } catch (_err) {
-      return { start, climate: { room: [], setpoint: [] }, anticipations: [] };
+      return { key, live, climate: { room: [], setpoint: [] }, anticipations: [] };
+    }
+  }
+
+  /** Load the history of a new period alone, keeping what is shown until it comes. */
+  async _reloadHistory() {
+    this._data.history = null;
+    this._render();
+    const instance = this._instance;
+    if (!this._hass || !instance?.loaded) return;
+    const history = await this._loadHistory(instance);
+    if (history && history.key === this._periodKey()) {
+      this._data.history = history;
+      this._render();
     }
   }
 
@@ -279,6 +402,13 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const { action } = target.dataset;
     const handlers = {
       days: () => this._setDays(Number(target.dataset.days)),
+      nav: () => this._navigate(Number(target.dataset.direction)),
+      today: () => this._setAnchor(null),
+      "pick-date": () => this._pickDate(target),
+      zoom: () => this._openZoom(target.dataset.zoom),
+      "more-info": () => this._moreInfo(target.dataset.entity),
+      "pick-hour": () => this._pickHour(target, event),
+      scope: () => this._setScope({ kind: target.dataset.scope }),
       filter: () => this._setFilter(target.dataset.filter),
       more: () => this._showMore(),
       open: () => this._openCycle(target.dataset.id),
@@ -293,11 +423,70 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     handlers[action]?.();
   }
 
+  _onChange(event) {
+    if (event.target.name === "anchor" && event.target.value) this._setAnchor(event.target.value);
+  }
+
   _setDays(days) {
-    this._config = { ...this._config, days };
-    this._data.history = null;
+    this._daysOverride = days;
+    this._reloadHistory();
+  }
+
+  /** Show the period before or after the one shown; today's goes back to live. */
+  _navigate(direction) {
+    this._setAnchor(shiftAnchor({ anchor: this._anchor, days: this._days, direction, today: this._today }));
+  }
+
+  /** Show the period ending on a day ("YYYY-MM-DD"), or live (null, today or later). */
+  _setAnchor(anchor) {
+    const next = anchor && anchor < this._today ? anchor : null;
+    if (next === this._anchor) return;
+    this._anchor = next;
+    this._shown = PAGE_SIZE;
+    this._reloadHistory();
+  }
+
+  /** Open the browser's date picker; its input also opens it on a direct tap. */
+  _pickDate(target) {
+    const input = target.querySelector("input[type=date]");
+    try {
+      input?.showPicker();
+    } catch (_err) {
+      input?.focus();
+    }
+  }
+
+  /** Open the Home Assistant more-info dialog of an entity: its history and details. */
+  _moreInfo(entityId) {
+    if (!entityId) return;
+    this.dispatchEvent(
+      new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }),
+    );
+  }
+
+  /** List the cycles learned under the hour clicked on the slopes chart, every day. */
+  _pickHour(target, event) {
+    const model = this._charts.get(target.dataset.chart);
+    const point = model && this._chartPoint(target, model, event.clientX, event.clientY);
+    if (!point) return;
+    const hour = hourAtX(point.x, model.width);
+    const current = this._cycleScope;
+    const same = current.kind === "hour" && current.hour === hour;
+    if (this._zoom) this._zoomDialog.close();
+    this._setScope(same ? { kind: "period" } : { kind: "hour", hour });
+    if (!same) this.shadowRoot.getElementById("cycles")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  _setScope(scope) {
+    this._scope = scope;
+    this._shown = PAGE_SIZE;
     this._render();
-    this._load({ quiet: true });
+  }
+
+  _openZoom(chart) {
+    this._zoom = chart;
+    this._renderZoom();
+    if (!this._zoomDialog.open) this._zoomDialog.showModal();
   }
 
   _setFilter(filter) {
@@ -390,16 +579,11 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._details.showModal();
     const cycle = this._cycleById(id);
     if (!cycle) return;
-    const margin = Math.max(10 * 60 * 1000, (Date.parse(cycle.end_time) - Date.parse(cycle.start_time)) * 0.1);
+    const span = curveSpan(cycle);
     let points = [];
     try {
       const climate = this._instance.climate_entity;
-      const result = await fetchHistory(
-        this._hass,
-        [climate],
-        Date.parse(cycle.start_time) - margin,
-        Date.parse(cycle.end_time) + margin,
-      );
+      const result = await fetchHistory(this._hass, [climate], span.start, span.end);
       points = curvePoints(parseHistory(result, climate));
     } catch (_err) {
       points = [];
@@ -428,6 +612,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     else body = this._renderSections();
     const name = instance?.name || t("card.name");
     this._root.innerHTML = `<div class="header"><h1>${esc(name)}</h1>${this._renderStateChip()}</div>${body}`;
+    this._renderZoom();
   }
 
   _renderStateChip() {
@@ -455,9 +640,21 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     ].join("");
   }
 
-  _tile(label, value, sub = "") {
-    return `<div class="tile"><div class="label">${esc(label)}</div>
-      <div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>`;
+  /**
+   * A status tile. With an entity it opens the Home Assistant more-info dialog (history and
+   * details), with a cycle id the details of that cycle; else it only shows.
+   */
+  _tile(label, value, sub = "", { entity = null, cycle = null } = {}) {
+    const inner = `<div class="label">${esc(label)}</div>
+      <div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}`;
+    const entityId = entity ? this._instance?.entities?.[entity] : null;
+    if (entityId) {
+      return `<button class="tile clickable" data-action="more-info" data-entity="${esc(entityId)}" title="${esc(this._t("tile.open_history"))}">${icon("history")}${inner}</button>`;
+    }
+    if (cycle) {
+      return `<button class="tile clickable" data-action="open" data-id="${esc(cycle)}" title="${esc(this._t("tile.open_cycle"))}">${inner}</button>`;
+    }
+    return `<div class="tile">${inner}</div>`;
   }
 
   _renderStatus() {
@@ -477,31 +674,37 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ? fmtSlope(contextual.state, lang)
       : "–";
     const tiles = [
-      this._tile(t("tile.next_slot"), fmtWhen(nextSlot, lang, tz), fmtTemp(attrs.next_target_temperature, lang)),
+      this._tile(t("tile.next_slot"), fmtWhen(nextSlot, lang, tz), fmtTemp(attrs.next_target_temperature, lang), {
+        entity: "next_schedule_time",
+      }),
       this._tile(
         t("tile.anticipated_start"),
         fmtWhen(anticipated?.state, lang, tz),
         Number.isFinite(attrs.anticipation_minutes)
           ? t("tile.anticipation", { duration: fmtDuration(attrs.anticipation_minutes) })
           : "",
+        { entity: "anticipated_start_time" },
       ),
-      this._tile(t("tile.global_slope"), fmtSlope(globalLhs, lang)),
+      this._tile(t("tile.global_slope"), fmtSlope(globalLhs, lang), "", { entity: "global_slope" }),
       this._tile(
         t("tile.contextual_slope", { hour: hour && hour !== "–" ? hour : "–" }),
         contextualValue,
         contextualValue === "–" ? t("tile.contextual_fallback") : "",
+        { entity: "contextual_slope" },
       ),
       this._tile(
         t("tile.confidence"),
         fmtPercent(confidence, lang),
         this._confidenceDetail(confidenceState?.attributes || {}),
+        { entity: "confidence" },
       ),
       this._lastPreheatTile(),
-      this._tile(t("tile.dead_time"), fmtDuration(deadTime)),
+      this._tile(t("tile.dead_time"), fmtDuration(deadTime), "", { entity: "dead_time" }),
       this._tile(
         t("tile.last_cycle"),
         last ? fmtWhen(last.start_time, lang, tz) : "–",
         last ? `${fmtSlope(last.heating_slope, lang)} · ${t(`reason.${last.learning.reason}`)}` : "",
+        { cycle: last?.id },
       ),
     ];
     const notices = [];
@@ -529,68 +732,146 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     });
   }
 
-  /** How early or late the latest measured preheat arrived (#301). */
+  /** How early or late the latest measured preheat arrived (#301), measured by the confidence. */
   _lastPreheatTile() {
     const t = this._t;
     const outcome = this._data.outcomes?.[0];
     const summary = arrivalSummary(outcome);
-    if (!summary) return this._tile(t("tile.last_preheat"), "–", t("arrival.none"));
+    const link = { entity: "confidence" };
+    if (!summary) return this._tile(t("tile.last_preheat"), "–", t("arrival.none"), link);
     const value = t(`arrival.${summary.kind}`, { duration: fmtDuration(summary.minutes) });
     const when = fmtWhen(outcome.slot_time, this._lang, this._tz);
     const signed = `${summary.early ? "−" : "+"}${fmtDuration(summary.minutes)}`;
     let sub = when;
     if (summary.kind === "left_out") sub = t(`arrival.reason.${summary.reason}`);
     else if (summary.kind === "on_time") sub = `${when} · ${signed}`;
-    return this._tile(t("tile.last_preheat"), value, sub);
+    return this._tile(t("tile.last_preheat"), value, sub, link);
   }
 
   _chartWidth() {
     return Math.max(280, (this._width || 600) - 32);
   }
 
-  _renderTimeline() {
+  /** Width and height of a chart in the full-screen view. */
+  _zoomSize() {
+    return {
+      width: Math.max(280, (window.innerWidth || 800) - DIALOG_PADDING_PX),
+      height: Math.max(ZOOM_MIN_HEIGHT, (window.innerHeight || 600) - ZOOM_CHROME_PX),
+    };
+  }
+
+  /** Label of a period: its day, or its first and last days. */
+  _periodLabel(period) {
+    const { _lang: lang, _tz: tz } = this;
+    const last = period.live ? Date.now() : period.end - 1;
+    if (dayKey(period.start, tz) === dayKey(last, tz)) return fmtDate(last, lang, tz);
+    return `${fmtDate(period.start, lang, tz)} → ${fmtDate(last, lang, tz)}`;
+  }
+
+  _zoomButton(chart) {
+    const label = esc(this._t("action.fullscreen"));
+    return `<button class="icon-button" data-action="zoom" data-zoom="${chart}" title="${label}" aria-label="${label}">${icon("fullscreen")}</button>`;
+  }
+
+  /** Period buttons, previous and next, the date picker and the way back to live. */
+  _renderPeriodNav(period) {
     const t = this._t;
-    const days = this._config.days;
-    const buttons = [1, 3, 7]
-      .map(
-        (d) =>
-          `<button data-action="days" data-days="${d}" aria-pressed="${d === days}">${esc(t(`period.${d}`))}</button>`,
-      )
-      .join("");
-    const header = `<h2><span class="grow">${esc(t("section.timeline"))}</span><span class="segmented">${buttons}</span></h2>`;
+    const days = this._days;
+    const today = this._today;
+    const buttons = PERIODS.map(
+      (d) =>
+        `<button data-action="days" data-days="${d}" aria-pressed="${d === days}">${esc(t(`period.${d}`))}</button>`,
+    ).join("");
+    const value = period.anchor || today;
+    const min = addDays(today, -(this._data.cycles?.retention_days || 30));
+    const previous = esc(t("nav.previous"));
+    const next = esc(t("nav.next"));
+    const live = period.live
+      ? `<span class="live">${esc(t("nav.live"))}</span>`
+      : `<button class="link" data-action="today">${esc(t("nav.today"))}</button>`;
+    return `<div class="nav">
+      <button class="icon-button" data-action="nav" data-direction="-1" title="${previous}" aria-label="${previous}">${icon("previous")}</button>
+      <span class="date" data-action="pick-date" title="${esc(t("nav.pick_date"))}">${icon("calendar")}<span>${esc(this._periodLabel(period))}</span>
+        <input type="date" name="anchor" value="${value}" min="${min}" max="${today}" aria-label="${esc(t("nav.pick_date"))}"></span>
+      <button class="icon-button" data-action="nav" data-direction="1" title="${next}" aria-label="${next}"${period.live ? " disabled" : ""}>${icon("next")}</button>
+      ${live}<span class="grow"></span><span class="segmented">${buttons}</span></div>`;
+  }
+
+  /** The timeline chart and its hover model, or a loading or empty note. */
+  _timelineChart(key, period, { width, height }) {
+    const t = this._t;
     const history = this._data.history;
-    if (!history) return `<section>${header}<p class="muted">${esc(t("msg.loading"))}</p></section>`;
+    if (!history) return `<p class="muted">${esc(t("msg.loading"))}</p>`;
+    const { _lang: lang, _tz: tz } = this;
     const now = Date.now();
     const anticipations = withCurrentAnticipation(
       history.anticipations,
-      this._state("anticipated_start_time"),
-    );
-    const nextSlot = anticipations.map((a) => a.slot).find((s) => s > now);
-    const end = Math.max(now + FUTURE_HOURS * HOUR_MS, nextSlot ? nextSlot + HOUR_MS : 0);
-    const { _lang: lang, _tz: tz } = this;
+      period.live ? this._state("anticipated_start_time") : null,
+    ).map((a) => ({
+      ...a,
+      title: `${fmtTime(a.start, lang, tz)} → ${fmtDateTime(a.slot, lang, tz)} · ${fmtTemp(a.target, lang)}`,
+    }));
     const cycles = cycleBands(this._data.cycles?.cycles || []).map((band) => ({
       ...band,
       title: this._cycleTitle(this._cycleById(band.id)),
     }));
-    const chart = timelineSvg({
-      width: this._chartWidth(),
-      start: history.start,
-      end: Math.min(end, now + 24 * HOUR_MS),
-      now,
-      room: history.climate.room,
-      setpoint: history.climate.setpoint,
-      cycles,
-      anticipations: anticipations.map((a) => ({
-        ...a,
-        title: `${fmtTime(a.start, lang, tz)} → ${fmtDateTime(a.slot, lang, tz)} · ${fmtTemp(a.target, lang)}`,
-      })),
-      lang,
-      timeZone: tz,
-    });
-    const empty = history.climate.room.length
-      ? ""
-      : `<p class="muted small">${esc(t("timeline.no_history"))}</p>`;
-    const legend = [
+    const { room, setpoint } = history.climate;
+    const series = { start: period.start, end: period.end, now, room, setpoint, cycles, anticipations };
+    const chart = timelineSvg({ width, height, ...series, lang, timeZone: tz });
+    this._charts.set(key, this._timelineModel({ width, height, ...series }));
+    const empty = room.length ? "" : `<p class="muted small">${esc(t("timeline.no_history"))}</p>`;
+    return `${this._chartBox(key, chart)}${empty}`;
+  }
+
+  _chartBox(key, chart, action = "") {
+    const attrs = action ? ` data-action="${action}"` : "";
+    return `<div class="chart-box" data-chart="${key}"${attrs}>${chart}<div class="overlay"></div></div>`;
+  }
+
+  /** What the timeline reads under the pointer: time, temperatures, cycle and anticipation. */
+  _timelineModel({ width, height, start, end, now, room, setpoint, cycles, anticipations }) {
+    const t = this._t;
+    const { _lang: lang, _tz: tz } = this;
+    const margin = TIMELINE_MARGIN;
+    const [min, max] = timelineRange({ room, setpoint, anticipations });
+    const geometry = { width, start, end, margin };
+    const yOf = (v) => yOfValue(v, { height, margin, min, max });
+    return {
+      width,
+      readout: (px) => {
+        const moment = timeAtX(px, geometry);
+        const r = timelineReadout({ t: moment, now, room, setpoint, cycles, anticipations });
+        const lines = [`<strong>${esc(fmtDateTime(moment, lang, tz))}</strong>`];
+        const dots = [];
+        if (r.room !== null) {
+          lines.push(this._readoutLine("line", `${t("legend.room")} ${fmtTemp(r.room, lang)}`));
+          dots.push({ cls: "room", y: yOf(r.room) });
+        }
+        if (r.setpoint !== null) {
+          lines.push(this._readoutLine("dash", `${t("legend.setpoint")} ${fmtTemp(r.setpoint, lang)}`));
+          dots.push({ cls: "setpoint", y: yOf(r.setpoint) });
+        }
+        if (r.cycle) lines.push(this._readoutLine(r.cycle.used ? "used" : "unused", r.cycle.title));
+        if (r.anticipation) lines.push(this._readoutLine("anticipation", r.anticipation.title));
+        return { x: xOfTime(moment, geometry), top: margin.top, bottom: height - margin.bottom, dots, lines };
+      },
+    };
+  }
+
+  _readoutLine(key, text) {
+    return `<i class="key ${key}"></i>${esc(text)}`;
+  }
+
+  _renderTimeline() {
+    const t = this._t;
+    const period = this._period();
+    const header = `<h2><span class="grow">${esc(t("section.timeline"))}</span>${this._zoomButton("timeline")}</h2>`;
+    const chart = this._timelineChart("timeline", period, { width: this._chartWidth(), height: TIMELINE_HEIGHT });
+    return `<section>${header}${this._renderPeriodNav(period)}${chart}${this._timelineLegend()}</section>`;
+  }
+
+  _timelineLegend() {
+    return this._legend([
       ["line", "legend.room"],
       ["dash", "legend.setpoint"],
       ["slot", "legend.slot"],
@@ -598,8 +879,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ["used", "legend.cycle_used"],
       ["unused", "legend.cycle_unused"],
       ["now", "legend.now"],
-    ];
-    return `<section>${header}<div class="chart-box">${chart}</div>${empty}${this._legend(legend)}</section>`;
+    ]);
   }
 
   _legend(items) {
@@ -613,37 +893,95 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     return `${fmtDateTime(cycle.start_time, lang, tz)} · ${fmtTemp(cycle.start_temp, lang)} → ${fmtTemp(cycle.end_temp, lang)} · ${fmtSlope(cycle.heating_slope, lang)} · ${this._t(`reason.${cycle.learning.reason}`)}`;
   }
 
+  /** The slopes chart and its hover model; a click on an hour lists its cycles. */
+  _slopesChart(key, { width, height }) {
+    const t = this._t;
+    const slopes = this._data.slopes;
+    const lang = this._lang;
+    const next = toDate(this._state("next_schedule_time")?.state);
+    const scope = this._cycleScope;
+    const tooltip = (h) =>
+      t("slopes.tooltip", {
+        hour: fmtHour(h.hour, lang),
+        slope: Number.isFinite(h.learned_lhs) ? fmtSlope(h.learned_lhs, lang) : t("legend.global"),
+        used: h.learnable_cycles,
+        cycles: h.cycles,
+      });
+    const chart = hourlySvg({
+      width,
+      height,
+      hours: slopes.hours,
+      globalLhs: slopes.global_lhs,
+      highlightHour: next ? contextualHour(next, this._tz) : null,
+      selectedHour: scope.kind === "hour" ? scope.hour : null,
+      lang,
+      idPrefix: `ihp-${key}`,
+      tooltip,
+    });
+    const margin = HOURLY_MARGIN;
+    const slot = (width - margin.left - margin.right) / 24;
+    this._charts.set(key, {
+      width,
+      readout: (px) => {
+        const hour = hourAtX(px, width);
+        const h = slopes.hours.find((item) => item.hour === hour);
+        if (!h) return null;
+        return {
+          x: margin.left + (hour + 0.5) * slot,
+          top: margin.top,
+          bottom: height - margin.bottom,
+          dots: [],
+          lines: [esc(tooltip(h)), `<span class="muted">${esc(t("slopes.click_hint"))}</span>`],
+        };
+      },
+    });
+    return this._chartBox(key, chart, "pick-hour");
+  }
+
   _renderSlopes() {
     const t = this._t;
     const slopes = this._data.slopes;
     if (!slopes) return "";
-    const lang = this._lang;
-    const next = toDate(this._state("next_schedule_time")?.state);
-    const highlightHour = next ? contextualHour(next, this._tz) : null;
-    const chart = hourlySvg({
-      width: this._chartWidth(),
-      hours: slopes.hours,
-      globalLhs: slopes.global_lhs,
-      highlightHour,
-      lang,
-      tooltip: (h) =>
-        t("slopes.tooltip", {
-          hour: fmtHour(h.hour, lang),
-          slope: Number.isFinite(h.learned_lhs) ? fmtSlope(h.learned_lhs, lang) : t("legend.global"),
-          used: h.learnable_cycles,
-          cycles: h.cycles,
-        }),
-    });
+    const header = `<h2><span class="grow">${esc(t("section.slopes"))}</span>${this._zoomButton("slopes")}</h2>`;
+    const chart = this._slopesChart("slopes", { width: this._chartWidth(), height: HOURLY_HEIGHT });
+    return `<section>${header}${chart}${this._slopesNotes()}</section>`;
+  }
+
+  _slopesNotes() {
+    const t = this._t;
+    const slopes = this._data.slopes;
     const none = slopes.hours.some((h) => Number.isFinite(h.learned_lhs))
       ? ""
-      : `<p class="muted small">${esc(t("slopes.none", { slope: fmtSlope(slopes.global_lhs, lang) }))}</p>`;
-    const legend = [
+      : `<p class="muted small">${esc(t("slopes.none", { slope: fmtSlope(slopes.global_lhs, this._lang) }))}</p>`;
+    const legend = this._legend([
       ["bar", "legend.learned"],
       ["rejected", "legend.rejected"],
       ["global", "legend.global"],
       ["next", "legend.next_hour"],
-    ];
-    return `<section><h2>${esc(t("section.slopes"))}</h2><div class="chart-box">${chart}</div>${none}${this._legend(legend)}</section>`;
+    ]);
+    return `${none}${legend}<p class="muted small">${esc(t("slopes.click_hint"))}</p>`;
+  }
+
+  /** The full-screen view of a chart, sized to the window. */
+  _renderZoom() {
+    if (!this._zoom || !this._zoomDialog) return;
+    const t = this._t;
+    const size = this._zoomSize();
+    let title;
+    let body;
+    if (this._zoom === "timeline") {
+      const period = this._period();
+      title = t("section.timeline");
+      body = `${this._renderPeriodNav(period)}${this._timelineChart("timeline-zoom", period, size)}${this._timelineLegend()}`;
+    } else {
+      if (!this._data.slopes) return;
+      title = t("section.slopes");
+      body = `${this._slopesChart("slopes-zoom", size)}${this._slopesNotes()}`;
+    }
+    const close = esc(t("action.close"));
+    this._zoomDialog.innerHTML = `<div class="zoom-head"><h3>${esc(this._instance?.name || "")} · ${esc(title)}</h3>
+      <button class="icon-button" data-action="close-dialog" title="${close}" aria-label="${close}">${icon("close")}</button></div>
+      <div class="zoom-body">${body}</div>`;
   }
 
   _renderCycles() {
@@ -653,28 +991,56 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const header = `<h2><span class="grow">${esc(t("section.cycles"))}</span>
       <span class="muted small">${esc(t("cycles.summary", data.summary))}</span></h2>`;
     if (!data.cycles.length) {
-      return `<section>${header}<p class="muted">${esc(t("cycles.empty"))}</p></section>`;
+      return `<section id="cycles">${header}<p class="muted">${esc(t("cycles.empty"))}</p></section>`;
     }
-    const regulation = filterCycles(data.cycles, "regulation").length;
+    const scope = this._cycleScope;
+    const scoped = cyclesInScope(data.cycles, scope, this._period());
+    const regulation = filterCycles(scoped, "regulation").length;
     const filters = ["all", "unused", "outdated", "regulation"]
       .filter((f) => f !== "outdated" || data.summary.outdated > 0)
-      .filter((f) => f !== "regulation" || regulation > 0)
+      .filter((f) => f !== "regulation" || regulation > 0 || this._filter === "regulation")
       .map(
         (f) =>
           `<button data-action="filter" data-filter="${f}" aria-pressed="${f === this._filter}">${esc(t(`filter.${f}`, { count: regulation }))}</button>`,
       )
       .join("");
-    const cycles = newestFirst(filterCycles(data.cycles, this._filter));
+    const cycles = newestFirst(filterCycles(scoped, this._filter));
     const page = cycles.slice(0, this._shown);
-    const narrow = (this._width || 0) < NARROW_WIDTH;
-    const list = narrow ? this._renderCycleList(page) : this._renderCycleTable(page);
+    const list = !page.length
+      ? `<p class="muted">${esc(t("cycles.none_in_scope"))}</p>`
+      : this._narrow
+        ? this._renderCycleList(page)
+        : this._renderCycleTable(page);
     const more =
       cycles.length > page.length
         ? `<div class="more"><button class="link" data-action="more">+ ${cycles.length - page.length}</button></div>`
         : "";
-    return `<section>${header}${this._renderOutdatedBanner(data.cycles)}
+    return `<section id="cycles">${header}${this._renderOutdatedBanner(data.cycles)}
+      ${this._renderScope(scope, cycles.length)}
       <div class="segmented" style="margin-bottom:8px">${filters}</div>${list}${more}
       <p class="muted small">${esc(t("cycles.retention", { days: data.retention_days }))}</p></section>`;
+  }
+
+  /** What the cycle list covers (period shown, an hour of day, everything) and how to change it. */
+  _renderScope(scope, count) {
+    const t = this._t;
+    const timeline = this._config.show_timeline;
+    let text;
+    const actions = [];
+    if (scope.kind === "hour") {
+      text = t("scope.hour", { hour: fmtHour(scope.hour, this._lang), count });
+      actions.push(timeline ? ["period", "scope.clear_hour"] : ["all", "scope.show_all"]);
+    } else if (scope.kind === "period") {
+      text = t("scope.period", { period: this._periodLabel(this._period()), count });
+      actions.push(["all", "scope.show_all"]);
+    } else {
+      text = t("scope.all", { count });
+      if (timeline) actions.push(["period", "scope.show_period"]);
+    }
+    const buttons = actions
+      .map(([kind, label]) => `<button class="link" data-action="scope" data-scope="${kind}">${esc(t(label))}</button>`)
+      .join("");
+    return `<div class="scope${scope.kind === "hour" ? " hour" : ""}"><span>${esc(text)}</span>${buttons}</div>`;
   }
 
   _missingText(fields) {
@@ -805,13 +1171,9 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       .map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`)
       .join("");
     const { points, loading } = this._dialog;
-    const curve = cycleCurveSvg({
-      width: Math.min(680, (window.innerWidth || 720) - 60),
-      cycle,
-      points: points || [],
-      lang,
-      timeZone: tz,
-    });
+    const width = Math.min(680, (window.innerWidth || 720) - 60);
+    const curve = cycleCurveSvg({ width, cycle, points: points || [], lang, timeZone: tz });
+    this._charts.set("curve", this._curveModel(cycle, points || [], width));
     const curveNote = loading
       ? t("details.curve_loading")
       : points?.length
@@ -827,13 +1189,95 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         : `<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
     this._details.innerHTML = `<div class="content">
         <h3>${esc(t("details.title", { date: fmtDateTime(cycle.start_time, lang, tz) }))}</h3>
-        <div class="chart-box">${curve}</div>
+        ${this._chartBox("curve", curve)}
         ${curveNote ? `<p class="muted small">${esc(curveNote)}</p>` : ""}
         ${this._legend([["line", "legend.room"], ["deadtime", "legend.dead_time"], ["fitted", "legend.fitted"], ["dash", "legend.target"]])}
         ${notes.map((n) => `<p class="explain">${esc(n)}</p>`).join("")}
         <dl class="values">${values}</dl></div>
       <div class="actions">${toggle}
         <button class="action" data-action="close-dialog">${esc(t("action.close"))}</button></div>`;
+  }
+
+  /** What a cycle curve reads under the pointer: time, room temperature and target. */
+  _curveModel(cycle, points, width) {
+    const t = this._t;
+    const { _lang: lang, _tz: tz } = this;
+    const height = CURVE_HEIGHT;
+    const margin = CURVE_MARGIN;
+    const span = curveSpan(cycle);
+    const curve = curveSeries(cycle, points);
+    const [min, max] = curveRange(cycle, curve);
+    const geometry = { width, start: span.start, end: span.end, margin };
+    return {
+      width,
+      readout: (px) => {
+        const moment = timeAtX(px, geometry);
+        const temp = valueAt(curve, moment, { step: points.length > 0 });
+        const lines = [`<strong>${esc(fmtTime(moment, lang, tz))}</strong>`];
+        const dots = [];
+        if (temp !== null) {
+          lines.push(this._readoutLine("line", `${t("legend.room")} ${fmtTemp(temp, lang, 2)}`));
+          dots.push({ cls: "room", y: yOfValue(temp, { height, margin, min, max }) });
+        }
+        lines.push(this._readoutLine("dash", `${t("legend.target")} ${fmtTemp(cycle.target_temp, lang)}`));
+        return { x: xOfTime(moment, geometry), top: margin.top, bottom: height - margin.bottom, dots, lines };
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------- hover
+
+  /** Pointer position over the chart of a box, in the chart's SVG units. */
+  _chartPoint(box, model, clientX, clientY) {
+    const svg = box.querySelector("svg.chart");
+    const rect = svg?.getBoundingClientRect();
+    if (!rect?.width) return null;
+    const scale = rect.width / model.width;
+    const boxRect = box.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left) / scale,
+      y: (clientY - rect.top) / scale,
+      scale,
+      offsetX: rect.left - boxRect.left,
+      offsetY: rect.top - boxRect.top,
+    };
+  }
+
+  _onPointer(event) {
+    const box = event.target.closest?.(".chart-box[data-chart]");
+    if (!box) return;
+    const model = this._charts.get(box.dataset.chart);
+    const point = model && this._chartPoint(box, model, event.clientX, event.clientY);
+    if (point) this._drawReadout(box, model.readout(point.x), point);
+  }
+
+  /** Hide the readout when a mouse leaves a chart; a finger's stays until the next touch. */
+  _onPointerLeave(event) {
+    const box = event.target;
+    if (!(box instanceof Element) || !box.matches(".chart-box[data-chart]")) return;
+    if (event.pointerType === "touch") return;
+    const overlay = box.querySelector(".overlay");
+    if (overlay) overlay.innerHTML = "";
+  }
+
+  /** Draw a readout over a chart: a cursor line, a dot on each curve and their values. */
+  _drawReadout(box, readout, { scale, offsetX, offsetY }) {
+    const overlay = box.querySelector(".overlay");
+    if (!overlay) return;
+    if (!readout) {
+      overlay.innerHTML = "";
+      return;
+    }
+    const x = offsetX + readout.x * scale;
+    const top = offsetY + readout.top * scale;
+    const height = (readout.bottom - readout.top) * scale;
+    const dots = readout.dots
+      .map((d) => `<i class="mark ${d.cls}" style="left:${x.toFixed(1)}px;top:${(offsetY + d.y * scale).toFixed(1)}px"></i>`)
+      .join("");
+    const right = x > box.clientWidth / 2;
+    const place = right ? `right:${(box.clientWidth - x + 10).toFixed(1)}px` : `left:${(x + 10).toFixed(1)}px`;
+    overlay.innerHTML = `<i class="cursor" style="left:${x.toFixed(1)}px;top:${top.toFixed(1)}px;height:${height.toFixed(1)}px"></i>${dots}
+      <div class="tip" style="${place};top:${top.toFixed(1)}px">${readout.lines.map((l) => `<div>${l}</div>`).join("")}</div>`;
   }
 }
 
