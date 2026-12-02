@@ -12,8 +12,6 @@ from typing import Any, NamedTuple, cast
 
 from ..constants import (
     DEAD_TIME_TEMP_RISE_C,
-    DISTURBANCE_PRESETS,
-    LOAD_SHEDDING_PRESET,
     PLATEAU_MIN_DURATION_MINUTES,
     PLATEAU_RISE_TOLERANCE_C,
     TEMP_FLOAT_TOLERANCE_C,
@@ -24,6 +22,12 @@ from ..value_objects.historical_data import (
     HistoricalDataKey,
     HistoricalDataSet,
     HistoricalMeasurement,
+)
+from .heating_state import (
+    has_disturbance_preset,
+    is_heating_active,
+    is_load_shedding,
+    is_mode_on,
 )
 from .scheduled_slot import scheduled_slot_of_cycle
 
@@ -57,22 +61,6 @@ class PlateauStart(NamedTuple):
 
 # A bridged interruption of a cycle: from its first record to the record it ended on
 Interruption = tuple[datetime, datetime]
-
-
-def _preset_of(measurement: HistoricalMeasurement) -> str | None:
-    """Recorded preset of a heating state record, lower-cased, if it has one."""
-    preset = (measurement.attributes or {}).get("preset_mode")
-    return preset.lower() if isinstance(preset, str) else None
-
-
-def _has_disturbance_preset(measurement: HistoricalMeasurement) -> bool:
-    """Whether a heating state record carries a preset VTherm sets when disturbed."""
-    return _preset_of(measurement) in DISTURBANCE_PRESETS
-
-
-def _is_load_shedding(measurement: HistoricalMeasurement) -> bool:
-    """Whether VTherm was shedding its load: it records the power preset meanwhile."""
-    return _preset_of(measurement) == LOAD_SHEDDING_PRESET
 
 
 def _within(timestamp: datetime, interruptions: Sequence[Interruption]) -> bool:
@@ -437,28 +425,8 @@ class HeatingCycleService(IHeatingCycleService):
         return cycles
 
     def _is_heating_active(self, measurement: HistoricalMeasurement) -> bool:
-        """Determines if the heating system is considered ON from a measurement.
-
-        This logic abstracts whether the entity is a climate control, switch, or binary sensor.
-        """
-        # For action detection, prefer hvac_action attribute when present.
-        attrs = measurement.attributes or {}
-        hvac_action = attrs.get("hvac_action")
-
-        if hvac_action:
-            try:
-                action = hvac_action.lower() if isinstance(hvac_action, str) else None
-
-                if action in ("heating", "preheating"):
-                    return True
-            except Exception:
-                _LOGGER.debug("Error evaluating hvac_action: %s", attrs, exc_info=True)
-
-        # Fallback: non-climate entities (binary sensor, switch) or missing attrs
-        if isinstance(measurement.value, str):
-            state = measurement.value.lower()
-            return state in ("on", "heat", "heating", "true", "1")
-        return bool(measurement.value)
+        """Whether the record says the thermostat is heating (see ``is_heating_active``)."""
+        return is_heating_active(measurement)
 
     def _is_interrupted(
         self,
@@ -490,7 +458,7 @@ class HeatingCycleService(IHeatingCycleService):
         """
         return (
             not mode_on
-            or _is_load_shedding(measurement)
+            or is_load_shedding(measurement)
             or self._is_target_dropped(indoor_temp, target_temp, cycle_target_temp)
         )
 
@@ -509,26 +477,8 @@ class HeatingCycleService(IHeatingCycleService):
         )
 
     def _is_mode_on(self, measurement: HistoricalMeasurement) -> bool:
-        """Determines if the heating system is enabled (mode indicates heating allowed).
-
-        This checks `hvac_mode` against Home Assistant's heating-related modes.
-        Falls back to truthiness of the measurement value when attributes are missing.
-        """
-        attrs = measurement.attributes or {}
-        hvac_mode = attrs.get("hvac_mode")
-
-        if hvac_mode:
-            try:
-                mode = hvac_mode.lower() if isinstance(hvac_mode, str) else None
-                return mode in ("heat", "heat_cool", "auto")
-            except Exception:
-                _LOGGER.debug("Error evaluating hvac_mode: %s", attrs, exc_info=True)
-
-        # Fallback for non-climate entities
-        if isinstance(measurement.value, str):
-            state = measurement.value.lower()
-            return state in ("on", "true", "1")
-        return bool(measurement.value)
+        """Whether the record has a heating ``hvac_mode`` (see ``is_mode_on``)."""
+        return is_mode_on(measurement)
 
     def _get_value_at_time(
         self,
@@ -810,9 +760,9 @@ class HeatingCycleService(IHeatingCycleService):
         """
         return any(
             start_time <= measurement.timestamp <= end_time
-            and _has_disturbance_preset(measurement)
+            and has_disturbance_preset(measurement)
             and not (
-                _is_load_shedding(measurement)
+                is_load_shedding(measurement)
                 and _within(measurement.timestamp, bridged_interruptions)
             )
             for measurement in data.get(HistoricalDataKey.HEATING_STATE, [])

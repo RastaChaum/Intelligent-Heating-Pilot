@@ -41,6 +41,8 @@ from .domain.services import (
 )
 from .domain.services.contextual_hour import contextual_hour
 from .domain.services.preheat_session_policy import PreheatSessionPolicy
+from .domain.services.rise_identification_service import RiseIdentificationService
+from .domain.services.shadow_cycle_extraction_service import ShadowCycleExtractionService
 from .domain.value_objects import SchedulerKind
 from .infrastructure.adapters import (
     HAClimateCommander,
@@ -340,12 +342,17 @@ class HeatingApplication:
         self._timer_scheduler = HATimerScheduler(self.hass)
 
         # Create domain services (they're stateless, can be created once)
-        heating_cycle_service = HeatingCycleService(
-            temp_delta_threshold=self._temp_delta_threshold,
-            cycle_split_duration_minutes=self._cycle_split_duration_minutes,
-            min_cycle_duration_minutes=self._min_cycle_duration_minutes,
-            max_cycle_duration_minutes=self._max_cycle_duration_minutes,
-            safety_shutoff_grace_minutes=self._safety_shutoff_grace_minutes,
+        # The rise identification (#351) runs in shadow mode: it is logged next to the
+        # current cycles, which stay the ones learned from.
+        heating_cycle_service = ShadowCycleExtractionService(
+            primary=HeatingCycleService(
+                temp_delta_threshold=self._temp_delta_threshold,
+                cycle_split_duration_minutes=self._cycle_split_duration_minutes,
+                min_cycle_duration_minutes=self._min_cycle_duration_minutes,
+                max_cycle_duration_minutes=self._max_cycle_duration_minutes,
+                safety_shutoff_grace_minutes=self._safety_shutoff_grace_minutes,
+            ),
+            identifier=RiseIdentificationService(temp_delta_threshold=self._temp_delta_threshold),
         )
         global_lhs_calculator = GlobalLHSCalculatorService()
         contextual_lhs_calculator = ContextualLHSCalculatorService(
