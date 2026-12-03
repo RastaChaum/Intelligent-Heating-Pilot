@@ -18,5 +18,5 @@ class CycleDetectionMode(Enum):
     RISE_FIT = "rise_fit"
 
 
-# The mode IHP learns from until learning can switch mode (#351, second step)
-LEARNING_DETECTION_MODE = CycleDetectionMode.THRESHOLDS
+# The mode a device learns from until its user chooses another one (#351)
+DEFAULT_LEARNING_DETECTION_MODE = CycleDetectionMode.THRESHOLDS
