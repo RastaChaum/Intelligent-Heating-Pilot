@@ -14,8 +14,10 @@ from ..domain.interfaces.device_config_reader_interface import DeviceConfig
 from ..domain.interfaces.heating_cycle_service_interface import IHeatingCycleService
 from ..domain.services.cycle_exclusion_policy import apply_exclusions, exclusion_key
 from ..domain.services.extraction_date_range_calculator import ExtractionDateRangeCalculator
+from ..domain.services.history_reading import read_period_history
 from ..domain.services.learning_cycle_filter import filter_learnable_cycles
 from ..domain.value_objects.heating import HeatingCycle
+from ..domain.value_objects.historical_data import HistoricalDataSet
 from ..infrastructure.adapters.recording_extraction_queue import RecordingExtractionQueue
 
 if TYPE_CHECKING:
@@ -1265,6 +1267,30 @@ class HeatingCycleLifecycleManager:
             _LOGGER.warning("Error loading cycle exclusions, none applied: %s", exc)
             return cycles
         return apply_exclusions(cycles, exclusions)
+
+    async def read_history(self, start_time: datetime, end_time: datetime) -> HistoricalDataSet:
+        """Read the device's history of a period from the recorder, as extraction does.
+
+        Waits for the global extraction semaphore, so a comparison asked from the card does
+        not run alongside every extraction at once (#351).
+
+        Args:
+            start_time: Start of the period.
+            end_time: End of the period.
+
+        Returns:
+            The merged history of the device's adapters.
+        """
+        semaphore = self._extraction_semaphore
+        if semaphore is None:
+            return await self._read_history(start_time, end_time)
+        async with semaphore:
+            return await self._read_history(start_time, end_time)
+
+    async def _read_history(self, start_time: datetime, end_time: datetime) -> HistoricalDataSet:
+        return await read_period_history(
+            self._historical_adapters, self._device_config.climate_entity_id, start_time, end_time
+        )
 
     async def get_stored_cycles(self) -> list[HeatingCycle]:
         """Return every stored cycle, with the user's exclusions applied.

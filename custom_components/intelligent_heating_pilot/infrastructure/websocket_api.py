@@ -1,7 +1,8 @@
 """WebSocket API of Intelligent Heating Pilot (#329).
 
-Read what an IHP instance learned and from which cycles, and change which cycles are learned
-from. The Lovelace card is its first client; any custom dashboard can use it too.
+Read what an IHP instance learned and from which cycles, change which cycles are learned
+from, and compare the cycle detection modes on any period of the recorder (#351). The
+Lovelace card is its first client; any custom dashboard can use it too.
 
 The handlers only translate: they find the instance, call its use case and turn the result
 into JSON. Changing what is learned from requires an administrator.
@@ -24,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..domain.services.cycle_exclusion_policy import exclusion_key
+from ..domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ..domain.value_objects.preheat_record import PreheatRecord
@@ -33,6 +35,8 @@ if TYPE_CHECKING:
     from ..application.use_cases import (
         CycleInsight,
         CyclesInsight,
+        DetectionComparison,
+        DetectionSummary,
         HourSlopeInsight,
         SlopesInsight,
     )
@@ -63,6 +67,13 @@ SET_EXCLUDED_SCHEMA: dict[Any, Any] = {
     vol.Required("start_times"): vol.All(cv.ensure_list, [cv.datetime]),
     vol.Required("excluded"): bool,
 }
+DETECT_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/detect",
+    vol.Required(ENTRY_ID): str,
+    vol.Required("start_time"): cv.datetime,
+    vol.Required("end_time"): cv.datetime,
+    vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
+}
 
 
 def _entry_schema(command: str) -> dict[Any, Any]:
@@ -84,6 +95,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_get_preheats,
         ws_set_cycles_excluded,
         ws_exclude_outdated_cycles,
+        ws_detect_cycles,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -147,6 +159,7 @@ def ws_list_instances(
                 "scheduler_entities": coordinator.get_scheduler_entities() if coordinator else [],
                 "enabled": coordinator.is_ihp_enabled() if coordinator else None,
                 "entities": _instance_entities(registry, entry.entry_id),
+                "detection": _detection_modes(coordinator),
             }
         )
     connection.send_result(msg["id"], {"instances": instances})
@@ -240,6 +253,32 @@ async def ws_exclude_outdated_cycles(
     connection.send_result(msg["id"], {"excluded": excluded})
 
 
+@websocket_api.websocket_command(DETECT_SCHEMA)
+@websocket_api.async_response
+@_with_coordinator
+async def ws_detect_cycles(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: HeatingApplication,
+) -> None:
+    """Detect the cycles of a period with every mode, read live from the recorder (#351)."""
+    detection = coordinator.cycle_detection
+    if detection is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Cycle detection not loaded")
+        return
+    try:
+        comparison = await detection.compare(
+            dt_util.as_utc(msg["start_time"]),
+            dt_util.as_utc(msg["end_time"]),
+            CycleDetectionMode(msg["mode"]),
+        )
+    except ValueError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    connection.send_result(msg["id"], serialize_comparison(comparison))
+
+
 # ---------------------------------------------------------------------------
 # JSON translation
 # ---------------------------------------------------------------------------
@@ -250,6 +289,17 @@ def _instance_entities(registry: er.EntityRegistry, entry_id: str) -> dict[str, 
     return {
         key: registry.async_get_entity_id(platform, DOMAIN, f"{entry_id}_{suffix}")
         for key, (platform, suffix) in INSTANCE_ENTITIES.items()
+    }
+
+
+def _detection_modes(coordinator: HeatingApplication | None) -> dict[str, Any] | None:
+    """The detection modes a loaded instance can compare, and the one it learns from."""
+    detection = coordinator.cycle_detection if coordinator else None
+    if detection is None:
+        return None
+    return {
+        "modes": [mode.value for mode in detection.modes],
+        "learning_mode": detection.learning_mode.value,
     }
 
 
@@ -276,6 +326,44 @@ def serialize_cycles(insight: CyclesInsight) -> dict[str, Any]:
             "regulation": insight.count(CycleLearningVerdict.REGULATION),
             "outdated": insight.outdated_count,
         },
+    }
+
+
+def serialize_comparison(comparison: DetectionComparison) -> dict[str, Any]:
+    """Translate the cycles a mode detects on a period, and every mode's summary, into JSON.
+
+    The cycles and their summary have the shape of the ``cycles`` command, so the card lists
+    them the same way.
+    """
+    from ..domain.services.learning_cycle_filter import CycleLearningVerdict
+
+    cycles = comparison.cycles
+    return {
+        "mode": comparison.mode.value,
+        "learning_mode": comparison.learning_mode.value,
+        "start_time": _iso(comparison.start_time),
+        "end_time": _iso(comparison.end_time),
+        "cycles": [serialize_cycle(cycle) for cycle in cycles],
+        "summary": {
+            "total": len(cycles),
+            "used": sum(c.verdict is CycleLearningVerdict.USED for c in cycles),
+            "excluded": sum(c.verdict is CycleLearningVerdict.EXCLUDED for c in cycles),
+            "regulation": sum(c.verdict is CycleLearningVerdict.REGULATION for c in cycles),
+            "outdated": 0,
+        },
+        "summaries": [serialize_summary(summary) for summary in comparison.summaries],
+    }
+
+
+def serialize_summary(summary: DetectionSummary) -> dict[str, Any]:
+    """Translate what one mode detects on a period into JSON."""
+    return {
+        "mode": summary.mode.value,
+        "total": summary.total,
+        "used": summary.used,
+        "median_slope": _rounded(summary.median_slope),
+        "median_dead_time_minutes": _rounded(summary.median_dead_time_minutes, 1),
+        "reasons": summary.reasons,
     }
 
 
@@ -320,6 +408,20 @@ def _cycle_values(cycle: HeatingCycle) -> dict[str, Any]:
         "heating_phase_start_temp": _rounded(cycle.heating_phase_start_temp, 2),
         "heating_phase_end": _iso(cycle.heating_phase_end_time),
         "heating_phase_end_temp": _rounded(cycle.heating_phase_end_temp, 2),
+        "fit": _fit_values(cycle),
+    }
+
+
+def _fit_values(cycle: HeatingCycle) -> dict[str, Any] | None:
+    """The model fitted on the rise of a cycle detected from the temperature response."""
+    fit = cycle.fit
+    if fit is None:
+        return None
+    return {
+        "pre_slope": _rounded(fit.pre_slope_per_hour),
+        "rmse": _rounded(fit.rmse),
+        "r_squared": _rounded(fit.r_squared),
+        "points": fit.grid_points,
     }
 
 

@@ -1,11 +1,14 @@
 // Lovelace card of an Intelligent Heating Pilot device (#329): status, timeline, learned
-// slope by hour and heating cycles, with the exclusion of cycles from learning.
+// slope by hour and heating cycles, with the exclusion of cycles from learning. The cycle list
+// can also show the cycles each detection mode finds live on the period shown, to compare the
+// modes (#351).
 //
 // Plain Web Components and native ES modules: nothing to build, no third-party code. The
 // integration serves this directory under a versioned URL and loads this module.
 
 import "./ihp-card-editor.js";
 import {
+  detectCycles,
   excludeOutdatedCycles,
   fetchHistory,
   getCycles,
@@ -40,10 +43,13 @@ import {
   climateSeries,
   contextualHour,
   curvePoints,
+  comparisonRows,
   cycleBands,
+  cycleSources,
   cyclesInScope,
   defaultDays,
   deriveState,
+  detectionRange,
   filterCycles,
   lastCycle,
   newestFirst,
@@ -125,6 +131,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._anchor = null;
     this._scope = null;
     this._zoom = null;
+    this._source = "stored";
     this._charts = new Map();
     this.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${CARD_STYLES}</style><ha-card><div id="root"></div></ha-card>
@@ -227,6 +234,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       slopes: null,
       preheats: [],
       history: null,
+      detection: null,
     };
   }
 
@@ -344,6 +352,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
           outcomes: preheats.outcomes || [],
         });
         if (!history || history.key === this._periodKey()) this._data.history = history;
+        if (this._source !== "stored") this._loadDetection({ quiet: true });
       }
       this._data.error = null;
       this._watchedChanged();
@@ -384,6 +393,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
   /** Load the history of a new period alone, keeping what is shown until it comes. */
   async _reloadHistory() {
     this._data.history = null;
+    if (this._source !== "stored") this._loadDetection();
     this._render();
     const instance = this._instance;
     if (!this._hass || !instance?.loaded) return;
@@ -392,6 +402,53 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       this._data.history = history;
       this._render();
     }
+  }
+
+  _detectionKey() {
+    return `${this._periodKey()}|${this._source}`;
+  }
+
+  /**
+   * Detect the cycles of the period shown with the chosen mode, live from the recorder (#351).
+   * A quiet refresh of a past period keeps what it has: its history does not change.
+   */
+  async _loadDetection({ quiet = false } = {}) {
+    const instance = this._instance;
+    if (!this._hass || !instance?.loaded || this._source === "stored") return;
+    const key = this._detectionKey();
+    const kept = this._data.detection;
+    const now = Date.now();
+    const period = this._period(now);
+    if (quiet && kept?.key === key && (kept.loading || !period.live || now - kept.at < REFRESH_MS)) return;
+    if (!quiet || kept?.key !== key) this._data.detection = { key, loading: true, at: now };
+    const { start, end } = detectionRange(period, now);
+    let next;
+    try {
+      const result = await detectCycles(this._hass, instance.entry_id, start, end, this._source);
+      next = { key, loading: false, at: now, result };
+    } catch (err) {
+      next = { key, loading: false, at: now, error: err?.message || String(err) };
+    }
+    if (key !== this._detectionKey()) return;
+    this._data.detection = next;
+    this._render();
+    this._renderDetails();
+  }
+
+  /** Cycles of a source, in the shape of the cycles command: stored, or detected live. */
+  _cyclesOf(source) {
+    if (source === "stored") return this._data.cycles;
+    const detection = this._data.detection;
+    return detection?.key === `${this._periodKey()}|${source}` ? detection.result || null : null;
+  }
+
+  _setSource(source) {
+    if (source === this._source) return;
+    this._source = source;
+    this._shown = PAGE_SIZE;
+    this._filter = "all";
+    if (source !== "stored") this._loadDetection();
+    this._render();
   }
 
   // ---------------------------------------------------------------- actions
@@ -411,7 +468,8 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       scope: () => this._setScope({ kind: target.dataset.scope }),
       filter: () => this._setFilter(target.dataset.filter),
       more: () => this._showMore(),
-      open: () => this._openCycle(target.dataset.id),
+      open: () => this._openCycle(target.dataset.id, target.dataset.source),
+      source: () => this._setSource(target.dataset.source),
       "close-dialog": () => target.closest("dialog").close(),
       exclude: () => this._toggleCycles([target.dataset.id], true),
       include: () => this._toggleCycles([target.dataset.id], false),
@@ -573,8 +631,8 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     setTimeout(() => this._load({ quiet: true }), RESET_RELOAD_MS);
   }
 
-  async _openCycle(id) {
-    this._dialog = { id, points: null, loading: true };
+  async _openCycle(id, source = "stored") {
+    this._dialog = { id, source, points: null, loading: true };
     this._renderDetails();
     this._details.showModal();
     const cycle = this._cycleById(id);
@@ -589,13 +647,13 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       points = [];
     }
     if (this._dialog?.id === id) {
-      this._dialog = { id, points, loading: false };
+      this._dialog = { id, source, points, loading: false };
       this._renderDetails();
     }
   }
 
-  _cycleById(id) {
-    return (this._data.cycles?.cycles || []).find((c) => c.id === id);
+  _cycleById(id, source = this._dialog?.source || "stored") {
+    return (this._cyclesOf(source)?.cycles || []).find((c) => c.id === id);
   }
 
   // ---------------------------------------------------------------- rendering
@@ -811,9 +869,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ...a,
       title: `${fmtTime(a.start, lang, tz)} → ${fmtDateTime(a.slot, lang, tz)} · ${fmtTemp(a.target, lang)}`,
     }));
-    const cycles = cycleBands(this._data.cycles?.cycles || []).map((band) => ({
+    const shown = this._cyclesOf(this._source)?.cycles || [];
+    const cycles = cycleBands(shown).map((band) => ({
       ...band,
-      title: this._cycleTitle(this._cycleById(band.id)),
+      title: this._cycleTitle(this._cycleById(band.id, this._source)),
     }));
     const { room, setpoint } = history.climate;
     const series = { start: period.start, end: period.end, now, room, setpoint, cycles, anticipations };
@@ -986,14 +1045,24 @@ class IntelligentHeatingPilotCard extends HTMLElement {
 
   _renderCycles() {
     const t = this._t;
-    const data = this._data.cycles;
-    if (!data) return "";
-    const header = `<h2><span class="grow">${esc(t("section.cycles"))}</span>
-      <span class="muted small">${esc(t("cycles.summary", data.summary))}</span></h2>`;
-    if (!data.cycles.length) {
-      return `<section id="cycles">${header}<p class="muted">${esc(t("cycles.empty"))}</p></section>`;
+    if (!this._data.cycles) return "";
+    const live = this._source !== "stored";
+    const data = this._cyclesOf(this._source);
+    const summary = data ? `<span class="muted small">${esc(t("cycles.summary", data.summary))}</span>` : "";
+    const header = `<h2><span class="grow">${esc(t("section.cycles"))}</span>${summary}</h2>${this._renderSources()}`;
+    if (live) {
+      const detection = this._data.detection;
+      if (detection?.error) {
+        return `<section id="cycles">${header}<p>${esc(t("detect.error", { error: detection.error }))}</p></section>`;
+      }
+      if (!data) return `<section id="cycles">${header}<p class="muted">${esc(t("detect.loading"))}</p></section>`;
     }
-    const scope = this._cycleScope;
+    const comparison = live ? this._renderComparison(data) : "";
+    if (!data.cycles.length) {
+      const empty = live ? t("detect.empty", { period: this._periodLabel(this._period()) }) : t("cycles.empty");
+      return `<section id="cycles">${header}${comparison}<p class="muted">${esc(empty)}</p></section>`;
+    }
+    const scope = live && this._cycleScope.kind === "all" ? { kind: "period" } : this._cycleScope;
     const scoped = cyclesInScope(data.cycles, scope, this._period());
     const regulation = filterCycles(scoped, "regulation").length;
     const filters = ["all", "unused", "outdated", "regulation"]
@@ -1015,19 +1084,69 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       cycles.length > page.length
         ? `<div class="more"><button class="link" data-action="more">+ ${cycles.length - page.length}</button></div>`
         : "";
-    return `<section id="cycles">${header}${this._renderOutdatedBanner(data.cycles)}
-      ${this._renderScope(scope, cycles.length)}
+    const banner = live ? "" : this._renderOutdatedBanner(data.cycles);
+    const footnote = live ? t("detect.note") : t("cycles.retention", { days: data.retention_days });
+    return `<section id="cycles">${header}${comparison}${banner}
+      ${this._renderScope(scope, cycles.length, live)}
       <div class="segmented" style="margin-bottom:8px">${filters}</div>${list}${more}
-      <p class="muted small">${esc(t("cycles.retention", { days: data.retention_days }))}</p></section>`;
+      <p class="muted small">${esc(footnote)}</p></section>`;
+  }
+
+  /**
+   * Which cycles the list shows: those IHP stored and learns from, or those a detection mode
+   * finds live on the period shown (#351). Hidden when the device offers no mode to compare.
+   */
+  _renderSources() {
+    const t = this._t;
+    const detection = this._instance?.detection;
+    if (!detection?.modes?.length) return "";
+    const buttons = cycleSources(detection)
+      .map((source) => {
+        const label = source === "stored" ? t("source.stored") : t(`mode.${source}`);
+        const title = source === "stored" ? t("source.stored_title") : t(`mode.${source}_title`);
+        return `<button data-action="source" data-source="${esc(source)}" aria-pressed="${source === this._source}" title="${esc(title)}">${esc(label)}</button>`;
+      })
+      .join("");
+    return `<div class="sources"><span class="muted small">${esc(t("source.label"))}</span><span class="segmented">${buttons}</span></div>`;
+  }
+
+  /** What each detection mode finds on the period shown, side by side (#351). */
+  _renderComparison(data) {
+    const t = this._t;
+    const lang = this._lang;
+    const rows = comparisonRows(data.summaries, data.learning_mode);
+    if (!rows.length) return "";
+    const head = ["compare.mode", "compare.detected", "compare.used", "compare.slope", "compare.dead_time"]
+      .map((key, index) => `<th class="${index ? "num" : ""}">${esc(t(key))}</th>`)
+      .join("");
+    const body = rows
+      .map((row) => {
+        const learning = row.learning ? ` <span class="badge">${esc(t("compare.learning"))}</span>` : "";
+        const reasons = Object.entries(row.reasons || {})
+          .filter(([reason]) => reason !== "used")
+          .map(([reason, count]) => `${t(`reason.${reason}`)} (${count})`)
+          .join(" · ");
+        return `<tr class="${row.mode === this._source ? "current" : ""}" title="${esc(reasons)}">
+          <td>${esc(t(`mode.${row.mode}`))}${learning}</td>
+          <td class="num">${row.total}</td>
+          <td class="num">${row.used}</td>
+          <td class="num">${esc(fmtSlope(row.median_slope, lang))}</td>
+          <td class="num">${esc(fmtDuration(row.median_dead_time_minutes))}</td></tr>`;
+      })
+      .join("");
+    return `<div class="comparison"><div class="muted small">${esc(t("compare.title", { period: this._periodLabel(this._period()) }))}</div>
+      <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
   /** What the cycle list covers (period shown, an hour of day, everything) and how to change it. */
-  _renderScope(scope, count) {
+  _renderScope(scope, count, live = false) {
     const t = this._t;
     const timeline = this._config.show_timeline;
     let text;
     const actions = [];
-    if (scope.kind === "hour") {
+    if (live && scope.kind === "period") {
+      text = t("scope.detected", { period: this._periodLabel(this._period()), count });
+    } else if (scope.kind === "hour") {
       text = t("scope.hour", { hour: fmtHour(scope.hour, this._lang), count });
       actions.push(timeline ? ["period", "scope.clear_hour"] : ["all", "scope.show_all"]);
     } else if (scope.kind === "period") {
@@ -1094,7 +1213,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       .join("");
     const rows = cycles
       .map(
-        (c) => `<tr class="row${c.learning.used ? "" : " not-used"}" data-action="open" data-id="${esc(c.id)}">
+        (c) => `<tr class="row${c.learning.used ? "" : " not-used"}" data-action="open" data-source="${esc(this._source)}" data-id="${esc(c.id)}">
           <td>${esc(fmtDateTime(c.start_time, lang, tz))}</td>
           <td class="num">${esc(fmtDuration(c.duration_minutes))}</td>
           <td class="num">${esc(fmtNumber(c.start_temp, 1, lang))} → ${esc(fmtTemp(c.end_temp, lang))}</td>
@@ -1112,7 +1231,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const { _lang: lang, _tz: tz } = this;
     const items = cycles
       .map(
-        (c) => `<li class="row" data-action="open" data-id="${esc(c.id)}">
+        (c) => `<li class="row" data-action="open" data-source="${esc(this._source)}" data-id="${esc(c.id)}">
           <div class="line1"><span>${esc(fmtDateTime(c.start_time, lang, tz))}</span>
             <strong>${esc(fmtSlope(c.heating_slope, lang))}</strong></div>
           <div class="line2">${esc(fmtNumber(c.start_temp, 1, lang))} → ${esc(fmtTemp(c.end_temp, lang))} · ${esc(fmtDuration(c.duration_minutes))}</div>
@@ -1167,6 +1286,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ["field.hour", fmtHour(cycle.contextual_hour, lang)],
       ["field.hour_slope", hour && Number.isFinite(hour.learned_lhs) ? fmtSlope(hour.learned_lhs, lang) : `${t("legend.global")} (${fmtSlope(this._data.slopes?.global_lhs, lang)})`],
       ["field.learning", t(`reason.${cycle.learning.reason}`)],
+      ...this._fitValues(cycle.fit),
     ]
       .map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`)
       .join("");
@@ -1182,7 +1302,11 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const notes = [t(`details.explain.${cycle.learning.reason}`, { hour: fmtHour(cycle.contextual_hour, lang) })];
     if (outdated) notes.push(t("details.outdated", { fields: this._missingText(cycle.missing_information) }));
     if (cycle.exclusion_reason === "outdated_format") notes.push(t("details.excluded_outdated"));
-    const toggle = !this._isAdmin
+    const live = this._dialog.source && this._dialog.source !== "stored";
+    if (live) notes.push(t("details.detected_live", { mode: t(`mode.${this._dialog.source}`) }));
+    const toggle = live
+      ? ""
+      : !this._isAdmin
       ? `<span class="muted small">${esc(t("msg.admin_only"))}</span>`
       : cycle.excluded
         ? `<button class="action" data-action="include" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.include"))}</button>`
@@ -1196,6 +1320,18 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         <dl class="values">${values}</dl></div>
       <div class="actions">${toggle}
         <button class="action" data-action="close-dialog">${esc(t("action.close"))}</button></div>`;
+  }
+
+  /** Quality of the model fitted on the rise of a cycle detected from it (#351). */
+  _fitValues(fit) {
+    if (!fit) return [];
+    const lang = this._lang;
+    return [
+      ["field.fit_rmse", fmtTemp(fit.rmse, lang, 3)],
+      ["field.fit_r_squared", fmtNumber(fit.r_squared, 3, lang)],
+      ["field.fit_pre_slope", fmtSlope(fit.pre_slope, lang)],
+      ["field.fit_points", String(fit.points)],
+    ];
   }
 
   /** What a cycle curve reads under the pointer: time, room temperature and target. */

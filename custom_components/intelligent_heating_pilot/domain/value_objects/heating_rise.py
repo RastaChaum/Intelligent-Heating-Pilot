@@ -115,6 +115,16 @@ class RiseFit:
         end = self.plateau_minutes if self.plateau_minutes is not None else self.span_minutes
         return max(end - self.dead_time_minutes, 0.0)
 
+    def temperature_at(self, heating_minutes: float) -> float:
+        """Fitted temperature the given heating minutes after the anchor."""
+        dead_time = min(heating_minutes, self.dead_time_minutes)
+        ramp = min(max(heating_minutes - self.dead_time_minutes, 0.0), self.ramp_minutes)
+        return (
+            self.start_level
+            + self.pre_slope_per_hour * dead_time / 60.0
+            + self.slope_per_hour * ramp / 60.0
+        )
+
     @property
     def amplitude(self) -> float:
         """Temperature gained along the ramp, in °C."""

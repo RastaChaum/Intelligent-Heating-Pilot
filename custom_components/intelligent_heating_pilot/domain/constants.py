@@ -49,7 +49,7 @@ TEMP_FLOAT_TOLERANCE_C = 1e-6
 # setpoint (#345).
 REGULATION_MAX_START_GAP_C = 0.5
 
-# Cycle identification from the temperature response (#351), run in shadow mode.
+# Cycle identification from the temperature response (#351): the rise_fit detection mode.
 # A rise is anchored on the start of a heating demand and followed until the room reaches its
 # target; dead time and slope are then fitted on the whole rise instead of read from one reading.
 # Heating resumed after at least this long without heating anchors a rise: three times a usual
