@@ -147,8 +147,18 @@ The stages of `rise_fit`:
 semaphore and `read_period_history` with the extraction queue). It returns the cycles of one
 mode and a `DetectionSummary` per mode; the user's exclusions apply to the learning mode only.
 Nothing is stored. The card calls it through the `cycles/detect` WebSocket command, and
-`instances` lists the modes of each device. Letting a device learn from another mode is a
-later change.
+`instances` lists the modes of each device.
+
+The mode a device learns from is a learning choice, not a setting:
+`SwitchableCycleDetector` (an `IHeatingCycleService`) delegates to the selected mode and is
+what the lifecycle manager and the extraction queue hold. `ChooseLearningModeUseCase` restores
+the choice at load from `ILearningModeStore` (`HALearningModeStorage`, its own store file, so a
+learning reset keeps it) and, on `cycles/set_learning_mode`, saves it, selects it and relearns:
+`reset_all_learning_data(keep_arrivals=True)` clears cycles, slopes and dead time but keeps
+the measured arrivals and the exclusions. `ArrivalObservation` and `PreheatOutcome` carry the
+`learning_mode` the preheat started under (stored outcomes without it read as the thresholds),
+and `TrackPreheatArrivalUseCase.get_confidence_by_mode` scores each mode on its own preheats.
+Stored cycles keep their `RiseFit` and `identification_verdict`.
 
 ## Key Concepts
 
