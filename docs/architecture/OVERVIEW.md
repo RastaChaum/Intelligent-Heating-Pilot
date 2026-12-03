@@ -116,12 +116,47 @@ and uses the global slope, like an hour whose cycles were all disturbed. When no
 is learnable, the learned dead time is forgotten and the configured one applies. Exclusions
 of cycles outside the retention window are pruned at each cycle refresh.
 
+## Cycle Detection Modes
+
+`HeatingCycleService` draws cycles from control signals and measures them with threshold
+rules read one reading at a time (first `+0.2 °C` ends the dead time, first plateau ends the
+heating phase). A single outlier reading can decide the result. A second detection mode reads
+the room, not the controller, except for the anchor (#351). Both implement
+`IHeatingCycleService` and return `HeatingCycle` value objects, so they are interchangeable.
+
+| Mode (`CycleDetectionMode`) | Implementation | How a cycle is found |
+| --- | --- | --- |
+| `thresholds` | `HeatingCycleService` | Control signals and threshold rules; the mode IHP learns from (`LEARNING_DETECTION_MODE`) |
+| `rise_fit` | `RiseCycleExtractionService` over `RiseIdentificationService` | A rise fitted as a whole, converted by `rise_to_cycle`; the cycle carries its `RiseFit` and `identification_verdict` |
+
+The stages of `rise_fit`:
+
+| Component | Layer | Role |
+| --- | --- | --- |
+| `RiseSegmenter` | domain service | Anchors a rise on the start of a heating demand (setpoint step up, heating mode back on, heating resumed after 30 idle minutes far enough below the target) and follows it until the room holds its target, the demand is interrupted, the 6-hour horizon or the end of the data. A load shedding (VTherm `power` preset) of up to 15 minutes is bridged and recorded on the segment; a longer one ends the rise |
+| `rise_fit` | domain service | Resamples the rise every minute (last value held, bridged sheddings left out of the heating time) and fits a continuous piecewise-linear model: flat or falling first piece, ramp, optional plateau; hinges searched with prefix sums, variant chosen by BIC |
+| `rise_learnability` | domain service | One verdict per rise: `disturbed`, `not_identifiable` (readings, RMSE, R², amplitude), `implausible_slope` (above 3 × the median learnable slope), else `learnable` |
+| `ICycleIdentifier` / `RiseIdentificationService` | domain port / domain service | The three stages above, producing `HeatingRise` value objects |
+| `heating_state` | domain service | Reads mode, action and disturbance presets of a heating-state record, for both modes |
+
+`learning_verdict` maps the verdict of a rise onto the learning verdicts the card shows
+(`used`, `disturbed`, `not_identifiable`, `implausible_slope`).
+
+`CompareCycleDetectionUseCase` runs every mode on one recorder read of a period (at most
+14 days, read through `HeatingCycleLifecycleManager.read_history`, which shares the extraction
+semaphore and `read_period_history` with the extraction queue). It returns the cycles of one
+mode and a `DetectionSummary` per mode; the user's exclusions apply to the learning mode only.
+Nothing is stored. The card calls it through the `cycles/detect` WebSocket command, and
+`instances` lists the modes of each device. Letting a device learn from another mode is a
+later change.
+
 ## Key Concepts
 
 - Global LHS: fallback heating slope computed across all valid cycles.
 - Contextual LHS: hour-specific heating slope used when enough local history exists.
 - Dead Time: startup lag excluded from the effective heating duration.
 - Cycle Cache: persisted heating-cycle history used to avoid repeated recorder scans.
+- Heating Rise: a rise of the room temperature anchored on a heating demand, whose dead time and slope are fitted on the whole rise (`rise_fit` detection mode, #351).
 
 ## Related Documentation
 

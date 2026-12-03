@@ -22,10 +22,10 @@ except ImportError:
     dt_util = None  # type: ignore[assignment]  # optional import: tests run without HA
 
 from ...const import DEFAULT_TASK_RANGE_DAYS
+from ...domain.services.history_reading import read_period_history
 from ...domain.value_objects.historical_data import (
     HistoricalDataKey,
     HistoricalDataSet,
-    HistoricalMeasurement,
 )
 from ...domain.value_objects.recording_extraction_task import (
     ExtractionTaskState,
@@ -446,25 +446,12 @@ class RecordingExtractionQueue:
         Raises:
             HistoryFetchError: If any adapter fails to read the period
         """
-        combined_data: dict[HistoricalDataKey, list[HistoricalMeasurement]] = {}
-
-        for adapter in self._historical_adapters:
-            try:
-                # Fetch all supported data keys in a single recorder query
-                adapter_data = await adapter.fetch_all_historical_data(
-                    entity_id=self._entity_id,
-                    start_time=start_time,
-                    end_time=end_time,
-                )
-            except Exception as exc:
-                raise HistoryFetchError(
-                    f"Cannot read history of {self._entity_id} "
-                    f"from {start_time.date()} to {end_time.date()}: {exc}"
-                ) from exc
-
-            if adapter_data is not None and adapter_data.data:
-                for data_key, measurements in adapter_data.data.items():
-                    if measurements:
-                        combined_data.setdefault(data_key, []).extend(measurements)
-
-        return HistoricalDataSet(data=combined_data)
+        try:
+            return await read_period_history(
+                self._historical_adapters, self._entity_id, start_time, end_time
+            )
+        except Exception as exc:
+            raise HistoryFetchError(
+                f"Cannot read history of {self._entity_id} "
+                f"from {start_time.date()} to {end_time.date()}: {exc}"
+            ) from exc

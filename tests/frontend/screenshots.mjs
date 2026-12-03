@@ -136,6 +136,34 @@ try {
   expect(days === 1, `phone: the timeline shows ${days} days by default`);
   await checkBrowser.close();
 }
+// Switching the cycle list to a detection mode run live, and comparing the modes (#351)
+{
+  const checkBrowser = await chromium.launch();
+  const expect = (ok, message) => ok || problems.push(message);
+  const page = await checkBrowser.newPage({ viewport: { width: 1140, height: 1400 }, deviceScaleFactor: 2 });
+  page.on("pageerror", (err) => problems.push(`compare: ${err.message}`));
+  await page.goto(`${base}?lang=en&width=1100`);
+  await page.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector('[data-action="source"][data-source="rise_fit"]'));
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="source"][data-source="rise_fit"]').click());
+  await page.waitForFunction(() => window.ihpCard.shadowRoot.querySelector("#cycles .comparison tbody tr"), null, { timeout: 5000 })
+    .catch(() => problems.push("compare: the comparison of the modes did not appear"));
+  const modes = await page.evaluate(() =>
+    [...window.ihpCard.shadowRoot.querySelectorAll("#cycles .comparison tbody tr td:first-child")].map((td) => td.innerText),
+  );
+  expect(modes.length === 2, `compare: ${modes.length} modes compared`);
+  expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector(".banner"))), "compare: older-format banner shown in live mode");
+  await page.locator("#cycles").screenshot({ path: join(OUT, "card-compare-en.png") });
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#cycles tr.row").click());
+  await page.waitForFunction(() => window.ihpCard.shadowRoot.querySelector("#details dl.values"));
+  const details = await page.evaluate(() => window.ihpCard.shadowRoot.getElementById("details").innerText);
+  expect(details.includes("RMSE"), "compare: the fit quality is missing from the details");
+  expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector('#details [data-action="exclude"]'))),
+    "compare: a cycle detected live can be excluded");
+  await page.evaluate(() => window.ihpCard.shadowRoot.getElementById("details").close());
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="source"][data-source="stored"]').click());
+  expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector("#cycles .comparison"))), "compare: comparison left on the stored cycles");
+  await checkBrowser.close();
+}
 if (problems.length) {
   console.error(problems.join("\n"));
   server.close();

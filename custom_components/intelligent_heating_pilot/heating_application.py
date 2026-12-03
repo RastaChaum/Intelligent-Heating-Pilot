@@ -21,6 +21,7 @@ from .application.orchestrator import HeatingOrchestrator
 from .application.slot_sources import CombinedTimeslotReader
 from .application.use_cases import (
     CalculateAnticipationUseCase,
+    CompareCycleDetectionUseCase,
     ControlPreheatingUseCase,
     LearningInsightsUseCase,
     ManageCycleExclusionsUseCase,
@@ -41,7 +42,13 @@ from .domain.services import (
 )
 from .domain.services.contextual_hour import contextual_hour
 from .domain.services.preheat_session_policy import PreheatSessionPolicy
+from .domain.services.rise_cycle_extraction_service import RiseCycleExtractionService
+from .domain.services.rise_identification_service import RiseIdentificationService
 from .domain.value_objects import SchedulerKind
+from .domain.value_objects.cycle_detection_mode import (
+    LEARNING_DETECTION_MODE,
+    CycleDetectionMode,
+)
 from .infrastructure.adapters import (
     HAClimateCommander,
     HAClimateDataReader,
@@ -151,6 +158,7 @@ class HeatingApplication:
 
         # What the Lovelace card reads and changes (#329)
         self._learning_insights: LearningInsightsUseCase | None = None
+        self._cycle_detection: CompareCycleDetectionUseCase | None = None
         self._cycle_exclusions: ManageCycleExclusionsUseCase | None = None
 
         # Lifecycle managers
@@ -340,13 +348,20 @@ class HeatingApplication:
         self._timer_scheduler = HATimerScheduler(self.hass)
 
         # Create domain services (they're stateless, can be created once)
-        heating_cycle_service = HeatingCycleService(
-            temp_delta_threshold=self._temp_delta_threshold,
-            cycle_split_duration_minutes=self._cycle_split_duration_minutes,
-            min_cycle_duration_minutes=self._min_cycle_duration_minutes,
-            max_cycle_duration_minutes=self._max_cycle_duration_minutes,
-            safety_shutoff_grace_minutes=self._safety_shutoff_grace_minutes,
-        )
+        # Pluggable cycle detection modes (#351): IHP learns from one, the card compares them
+        detectors = {
+            CycleDetectionMode.THRESHOLDS: HeatingCycleService(
+                temp_delta_threshold=self._temp_delta_threshold,
+                cycle_split_duration_minutes=self._cycle_split_duration_minutes,
+                min_cycle_duration_minutes=self._min_cycle_duration_minutes,
+                max_cycle_duration_minutes=self._max_cycle_duration_minutes,
+                safety_shutoff_grace_minutes=self._safety_shutoff_grace_minutes,
+            ),
+            CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(
+                RiseIdentificationService(temp_delta_threshold=self._temp_delta_threshold)
+            ),
+        }
+        heating_cycle_service = detectors[LEARNING_DETECTION_MODE]
         global_lhs_calculator = GlobalLHSCalculatorService()
         contextual_lhs_calculator = ContextualLHSCalculatorService(
             local_tz=dt_util.get_default_time_zone()
@@ -381,6 +396,14 @@ class HeatingApplication:
             exclusion_storage=exclusion_storage,
             record_store=self._record_store,
             arrival_tracker=self._arrival_tracker,
+        )
+        self._cycle_detection = CompareCycleDetectionUseCase(
+            device_id=self._device_id,
+            read_history=self._heating_cycle_manager.read_history,
+            detectors=detectors,
+            learning_mode=LEARNING_DETECTION_MODE,
+            contextual_lhs_calculator=contextual_lhs_calculator,
+            exclusion_storage=exclusion_storage,
         )
         self._cycle_exclusions = ManageCycleExclusionsUseCase(
             device_id=self._device_id,
@@ -884,6 +907,11 @@ class HeatingApplication:
     def learning_insights(self) -> LearningInsightsUseCase | None:
         """What the instance learned and from which cycles; None until loaded (#329)."""
         return self._learning_insights
+
+    @property
+    def cycle_detection(self) -> CompareCycleDetectionUseCase | None:
+        """Compares the cycle detection modes on a period of the recorder (#351)."""
+        return self._cycle_detection
 
     @property
     def cycle_exclusions(self) -> ManageCycleExclusionsUseCase | None:

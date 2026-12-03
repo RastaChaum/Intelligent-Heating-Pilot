@@ -49,6 +49,41 @@ TEMP_FLOAT_TOLERANCE_C = 1e-6
 # setpoint (#345).
 REGULATION_MAX_START_GAP_C = 0.5
 
+# Cycle identification from the temperature response (#351): the rise_fit detection mode.
+# A rise is anchored on the start of a heating demand and followed until the room reaches its
+# target; dead time and slope are then fitted on the whole rise instead of read from one reading.
+# Heating resumed after at least this long without heating anchors a rise: three times a usual
+# 10-minute TPI cycle, so the flapping of a regulating thermostat does not.
+RISE_ANCHOR_MIN_IDLE_MINUTES = 30
+# A reading at the target ends the rise only if no reading falls back below it within this
+# delay, so a single high outlier does not.
+RISE_TARGET_HOLD_MINUTES = 5
+# A rise that never reaches its target is followed this long after its anchor at most.
+RISE_HORIZON_MINUTES = MAX_ANTICIPATION_TIME
+# A load shedding is frequent and short: one ending within this delay is bridged, the rise goes
+# on and the shedding is left out of its heating time. A longer one ends the rise as disturbed.
+RISE_MAX_BRIDGED_SHEDDING_MINUTES = 15
+# Readings are resampled on this grid, last value held, before the fit.
+RISE_RESAMPLE_STEP_MINUTES = 1
+# Hinges are first searched on this coarser grid, then refined to the resampling step.
+RISE_HINGE_COARSE_STEP_MINUTES = 5
+# Shortest ramp, and shortest plateau after it, the fit may place.
+RISE_MIN_RAMP_MINUTES = 10
+RISE_MIN_PLATEAU_MINUTES = 15
+# Quality a fit needs for the rise to be learnable: enough readings, residuals within sensor
+# noise, a model explaining most of the variation and a rise of more than one sensor step.
+RISE_MIN_READINGS = 3
+RISE_MAX_RMSE_C = 0.15
+RISE_MIN_R_SQUARED = 0.5
+RISE_MIN_AMPLITUDE_C = 0.2
+# Lower bound of the residual level when comparing models: a staircase of rounded readings can
+# be fitted almost exactly, which would make the log-likelihood diverge.
+RISE_RMSE_FLOOR_C = 0.02
+# A slope this many times the reference slope is implausible: heat from the sun or cooking
+# inflated it (until #310 removes it). The reference needs this many learnable rises.
+RISE_IMPLAUSIBLE_SLOPE_RATIO = 3.0
+RISE_PLAUSIBILITY_MIN_REFERENCES = 3
+
 # Environmental correction factors
 HUMIDITY_REFERENCE = 50.0  # Reference humidity percentage
 HUMIDITY_FACTOR = 0.002  # Impact factor per humidity percentage point

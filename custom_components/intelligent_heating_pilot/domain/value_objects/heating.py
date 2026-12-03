@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 
 from ..constants import DEAD_TIME_TEMP_RISE_C
+from .heating_rise import RiseFit, RiseVerdict
 
 
 class HeatingAction(Enum):
@@ -105,6 +106,11 @@ class HeatingCycle:
                             it was recorded.
         plateau_start_temp: Indoor temperature of that reading. None with
                             ``plateau_start_time``.
+        fit: The model fitted on the rise, for a cycle detected from the temperature
+             response (#351): its slope is the heating slope. None for a cycle measured with
+             thresholds.
+        identification_verdict: Whether that rise can be learned from. None for a cycle
+            measured with thresholds.
         excluded: Whether the user excluded the cycle from learning (#329). It is not part
                   of the measured record and is not stored with it: exclusions are kept
                   apart, so they outlive a re-extraction, and applied whenever cycles are
@@ -127,6 +133,8 @@ class HeatingCycle:
     scheduled_slot_time: datetime | None = None
     plateau_start_time: datetime | None = None
     plateau_start_temp: float | None = None
+    fit: RiseFit | None = None
+    identification_verdict: RiseVerdict | None = None
     excluded: bool = False
 
     @property
@@ -188,7 +196,12 @@ class HeatingCycle:
         than ``min_effective_duration_minutes``. This guards against aberrant slope values that
         arise when dead_time ≈ total_duration, leaving an effective duration of only a few
         microseconds and producing slopes in the range of 100 000–200 000 °C/h.
+
+        A cycle detected from the temperature response has the slope of its fitted ramp, in
+        heating time (bridged load sheddings left out).
         """
+        if self.fit is not None:
+            return self.fit.slope_per_hour
         duration_hours = (
             self.heating_phase_end_time - self.heating_phase_start_time
         ).total_seconds() / 3600

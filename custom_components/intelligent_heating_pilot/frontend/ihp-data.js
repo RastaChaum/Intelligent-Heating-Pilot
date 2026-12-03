@@ -267,3 +267,25 @@ export function cyclesInScope(cycles, scope, period) {
   }
   return cycles;
 }
+
+/** Sources the cycle list can show: the cycles IHP stored, then each detection mode run live (#351). */
+export function cycleSources(detection) {
+  return ["stored", ...(detection?.modes || [])];
+}
+
+/** Period a live detection covers: the one shown, up to now. */
+export function detectionRange(period, now) {
+  return { start: period.start, end: Math.min(period.end, now) };
+}
+
+/**
+ * Rows comparing what each detection mode finds on the period (#351): the mode IHP learns
+ * from is flagged, and the cycles learning would not use are counted.
+ */
+export function comparisonRows(summaries, learningMode) {
+  return (summaries || []).map((summary) => ({
+    ...summary,
+    learning: summary.mode === learningMode,
+    unused: summary.total - summary.used,
+  }));
+}

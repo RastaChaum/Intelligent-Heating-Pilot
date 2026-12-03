@@ -1,0 +1,57 @@
+Feature: Heating rises are identified from the temperature response of the room
+  As a household whose room sensor sometimes reports an odd reading
+  I want IHP to find when my room started warming and how fast from the whole rise
+  So that one noisy reading or a coarse sensor no longer drops a preheat from learning
+
+  The identification is a cycle detection mode the card compares with the current one on any
+  period of the recorder; learning keeps the current mode for now (#351).
+
+  Scenario: A morning preheat with one noisy reading is learned from
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And a single 19.2 °C reading at 05:31:41, back to 19.0 °C forty seconds later
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise has a dead time of 61 minutes, within 5 minutes
+    And the rise has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And the rise ends when the room reaches its target
+    And the rise is learnable
+    But the current extraction does not learn from that morning
+
+  Scenario: A short load shedding during a preheat does not lose the preheat
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And the thermostat sheds its load for 12 minutes at 07:00, the room not warming meanwhile
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And the rise is learnable
+
+  Scenario: A rise with no heating demand is not a cycle
+    Given a room at 20.0 °C whose thermostat targets 20.0 °C and stays idle
+    And the sun warms the room by 1.5 °C over 3 hours from 11:00
+    When IHP identifies the heating rises
+    Then there is no rise
+
+  Scenario: Heating restarts after a window is closed
+    Given a room at 20.0 °C whose thermostat targets 20.0 °C and stays idle
+    And a window is opened at 10:00 and the thermostat switches off
+    And the room cools to 18.5 °C by 10:40, when the window is closed and the thermostat heats again
+    And the room warms by 1.0 °C per hour from 10:55
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 10:40 on the heating mode back on
+    And the rise ends when the room reaches its target
+    And the rise is learnable
+
+  Scenario: The card compares the detection modes on the day it shows
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And a single 19.2 °C reading at 05:31:41, back to 19.0 °C forty seconds later
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When the card compares the cycle detection modes on that day, listing the rise fit
+    Then the rise fit detects 1 cycle, which learning would use
+    And the thresholds detect 1 cycle, which learning would not use
+    And the listed cycle has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And IHP still learns from the thresholds

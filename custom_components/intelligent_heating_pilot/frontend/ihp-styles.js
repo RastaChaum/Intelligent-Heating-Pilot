@@ -76,6 +76,12 @@ button.tile .icon { position: absolute; top: 6px; right: 6px; width: 14px; heigh
 .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 0.9em;
   margin-bottom: 8px; }
 .scope.hour { border-left: 3px solid var(--ihp-anticipation); padding-left: 8px; }
+.sources { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 10px; }
+.comparison { background: var(--ihp-surface); border-radius: 8px; padding: 8px 10px;
+  margin-bottom: 10px; }
+.comparison table { margin-top: 4px; }
+.comparison td, .comparison th { border-bottom: 0; padding: 3px 6px; }
+.comparison tr.current td { font-weight: 600; }
 svg.chart { display: block; overflow: visible; }
 svg .grid { stroke: var(--ihp-divider); stroke-width: 1; }
 svg .axis { fill: var(--ihp-muted); font-size: 10px; }

@@ -25,6 +25,19 @@ export const setCyclesExcluded = (hass, entryId, startTimes, excluded) =>
 export const excludeOutdatedCycles = (hass, entryId) =>
   hass.callWS({ type: `${PREFIX}/cycles/exclude_outdated`, entry_id: entryId });
 
+/**
+ * Cycles one detection mode finds on a period, read live from the recorder, and what every
+ * mode finds there (#351). Nothing is stored and learning is not changed.
+ */
+export const detectCycles = (hass, entryId, start, end, mode) =>
+  hass.callWS({
+    type: `${PREFIX}/cycles/detect`,
+    entry_id: entryId,
+    start_time: new Date(start).toISOString(),
+    end_time: new Date(end).toISOString(),
+    mode,
+  });
+
 export const resetLearning = (hass, entityId) =>
   hass.callService(PREFIX, "reset_learning", { entity_id: entityId });
 

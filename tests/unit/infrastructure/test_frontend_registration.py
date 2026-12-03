@@ -18,8 +18,9 @@ from custom_components.intelligent_heating_pilot.infrastructure.frontend_registr
 )
 
 VERSION = "9.9.9"
-# Every card file together: no third-party library, no build output (#329)
-SIZE_BUDGET_BYTES = 120_000
+# Every card file together: no third-party library, no build output (#329). Raised from
+# 120 kB for the comparison of the cycle detection modes (#351), about 12 kB of card code.
+SIZE_BUDGET_BYTES = 140_000
 
 
 def _hass(with_frontend: bool = True) -> Mock:

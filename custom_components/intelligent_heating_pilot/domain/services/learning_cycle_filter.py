@@ -23,6 +23,7 @@ from ..constants import (
     TEMP_FLOAT_TOLERANCE_C,
 )
 from ..value_objects import HeatingCycle
+from ..value_objects.heating_rise import RiseVerdict
 
 
 class CycleLearningVerdict(Enum):
@@ -38,6 +39,17 @@ class CycleLearningVerdict(Enum):
     NO_HEATING_PHASE = "no_heating_phase"
     NO_HEATING_SLOPE = "no_heating_slope"
     LEGACY_TOO_SLOW = "legacy_too_slow"
+    NOT_IDENTIFIABLE = "not_identifiable"
+    IMPLAUSIBLE_SLOPE = "implausible_slope"
+
+
+# Verdict of a cycle detected from the temperature response, by the verdict of its rise (#351)
+_RISE_VERDICTS = {
+    RiseVerdict.LEARNABLE: CycleLearningVerdict.USED,
+    RiseVerdict.DISTURBED: CycleLearningVerdict.DISTURBED,
+    RiseVerdict.NOT_IDENTIFIABLE: CycleLearningVerdict.NOT_IDENTIFIABLE,
+    RiseVerdict.IMPLAUSIBLE_SLOPE: CycleLearningVerdict.IMPLAUSIBLE_SLOPE,
+}
 
 
 def is_regulation_cycle(cycle: HeatingCycle) -> bool:
@@ -70,7 +82,8 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
     before its disturbance was recorded keeps the former speed floor: some of those cycles
     were disturbed by safety mode (#223), and nothing else tells them apart. A regulation
     pulse is named before the missing heating phase it shares with other cycles, so the
-    card can hide it (#345); a disturbance stays the more important reason.
+    card can hide it (#345); a disturbance stays the more important reason. A cycle detected
+    from the temperature response carries the verdict of its rise (#351).
 
     Args:
         cycle: The heating cycle to check.
@@ -80,6 +93,8 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
     """
     if cycle.excluded:
         return CycleLearningVerdict.EXCLUDED
+    if cycle.identification_verdict is not None:
+        return _RISE_VERDICTS[cycle.identification_verdict]
     if not cycle.has_learning_status:
         if cycle.avg_heating_slope >= LEGACY_MINIMUM_REALISTIC_LHS:
             return CycleLearningVerdict.USED
