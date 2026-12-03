@@ -15,6 +15,7 @@ import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from custom_components.intelligent_heating_pilot.application.use_cases import (
+    ChooseLearningModeUseCase,
     CompareCycleDetectionUseCase,
 )
 from custom_components.intelligent_heating_pilot.domain.services.contextual_lhs_calculator_service import (
@@ -32,8 +33,11 @@ from custom_components.intelligent_heating_pilot.domain.services.rise_cycle_extr
 from custom_components.intelligent_heating_pilot.domain.services.rise_identification_service import (
     RiseIdentificationService,
 )
+from custom_components.intelligent_heating_pilot.domain.services.switchable_cycle_detector import (
+    SwitchableCycleDetector,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
-    LEARNING_DETECTION_MODE,
+    DEFAULT_LEARNING_DETECTION_MODE,
     CycleDetectionMode,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
@@ -41,6 +45,7 @@ from custom_components.intelligent_heating_pilot.domain.value_objects.heating_ri
     RiseEnd,
 )
 from tests.cycle_exclusion_stack import InMemoryExclusionStorage
+from tests.unit.application.use_cases.test_choose_learning_mode_use_case import _Store
 from tests.unit.domain.fixtures import ClimateHistoryBuilder, ramp
 
 scenarios("cycle_identification_from_rise.feature")
@@ -226,7 +231,7 @@ def when_compare(rise_context: dict[str, Any]) -> None:
             CycleDetectionMode.THRESHOLDS: HeatingCycleService(),
             CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(RiseIdentificationService()),
         },
-        learning_mode=LEARNING_DETECTION_MODE,
+        learning_mode=lambda: DEFAULT_LEARNING_DETECTION_MODE,
         contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
         exclusion_storage=InMemoryExclusionStorage(),
     )
@@ -327,3 +332,60 @@ def then_listed_slope(rise_context: dict[str, Any], slope: float, tolerance: flo
 @then("IHP still learns from the thresholds")
 def then_learning_mode(rise_context: dict[str, Any]) -> None:
     assert rise_context["comparison"].learning_mode is CycleDetectionMode.THRESHOLDS
+
+
+# ---------------------------------------------------------------------------
+# Choosing the learning mode (#351, second step)
+# ---------------------------------------------------------------------------
+
+
+def _detector() -> SwitchableCycleDetector:
+    return SwitchableCycleDetector(
+        {
+            CycleDetectionMode.THRESHOLDS: HeatingCycleService(),
+            CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(RiseIdentificationService()),
+        },
+        DEFAULT_LEARNING_DETECTION_MODE,
+    )
+
+
+@when("an administrator chooses to learn from the rise fit")
+def when_choose_rise_fit(rise_context: dict[str, Any]) -> None:
+    start, end = _window()
+    history = rise_context["history"].build()
+    detector, store = _detector(), _Store()
+
+    async def relearn() -> None:
+        rise_context["learned"] = await detector.extract_heating_cycles(
+            DEVICE_ID, history, start, end
+        )
+
+    use_case = ChooseLearningModeUseCase(DEVICE_ID, detector, store, relearn)
+    asyncio.run(use_case.choose(CycleDetectionMode.RISE_FIT))
+    rise_context["mode_store"] = store
+
+
+@then(parsers.parse("IHP learns again from that day, with {count:d} cycle it uses"))
+def then_learned_again(rise_context: dict[str, Any], count: int) -> None:
+    learned = rise_context["learned"]
+    assert len(learned) == count
+    assert all(is_learnable_cycle(cycle) for cycle in learned)
+
+
+@then(
+    parsers.parse(
+        "the learned cycle has a heating slope of {slope:g} °C/h, within {tolerance:g} °C/h"
+    )
+)
+def then_learned_slope(rise_context: dict[str, Any], slope: float, tolerance: float) -> None:
+    [cycle] = rise_context["learned"]
+    assert cycle.avg_heating_slope == pytest.approx(slope, abs=tolerance)
+
+
+@then("IHP still learns from the rise fit after a restart")
+def then_mode_restored(rise_context: dict[str, Any]) -> None:
+    async def noop() -> None:
+        return None
+
+    restarted = ChooseLearningModeUseCase(DEVICE_ID, _detector(), rise_context["mode_store"], noop)
+    assert asyncio.run(restarted.restore()) is CycleDetectionMode.RISE_FIT

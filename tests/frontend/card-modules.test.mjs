@@ -454,4 +454,10 @@ test("the comparison flags the mode learned from and counts the unused cycles (#
     ],
   );
   assert.deepEqual(comparisonRows(undefined, "thresholds"), []);
+  const withArrivals = comparisonRows(
+    [{ mode: "rise_fit", total: 1, used: 1 }, { mode: "thresholds", total: 1, used: 0 }],
+    "rise_fit",
+    { rise_fit: { preheats_count: 3 } },
+  );
+  assert.deepEqual(withArrivals.map((r) => r.arrivals), [{ preheats_count: 3 }, null]);
 });

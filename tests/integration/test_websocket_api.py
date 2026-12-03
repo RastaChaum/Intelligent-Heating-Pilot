@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -329,7 +330,7 @@ def _with_detection(hass: HomeAssistant, stack: LearningStack) -> None:
         detectors={
             CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(RiseIdentificationService())
         },
-        learning_mode=CycleDetectionMode.RISE_FIT,
+        learning_mode=lambda: CycleDetectionMode.RISE_FIT,
         contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
         exclusion_storage=stack.exclusion_storage,
     )
@@ -419,3 +420,97 @@ async def test_detect_before_the_device_is_loaded_is_not_found(
 
     assert response["success"] is False
     assert response["error"]["code"] == "not_found"
+
+
+def _with_learning_mode_choice(hass: HomeAssistant) -> AsyncMock:
+    """Let the device change its learning mode; the relearning is only recorded."""
+    from custom_components.intelligent_heating_pilot.application.use_cases import (
+        ChooseLearningModeUseCase,
+    )
+    from custom_components.intelligent_heating_pilot.domain.services.switchable_cycle_detector import (
+        SwitchableCycleDetector,
+    )
+    from tests.unit.application.use_cases.test_choose_learning_mode_use_case import _Store
+
+    coordinator = hass.data[DOMAIN][DEVICE_ID]
+    detector = SwitchableCycleDetector(
+        {mode: AsyncMock() for mode in CycleDetectionMode}, CycleDetectionMode.THRESHOLDS
+    )
+    relearn = AsyncMock()
+    coordinator._cycle_detector = detector
+    coordinator._learning_mode_choice = ChooseLearningModeUseCase(
+        DEVICE_ID, detector, _Store(), relearn
+    )
+    return relearn
+
+
+async def test_an_administrator_chooses_the_learning_mode(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """The card switches the mode a device learns from (#351)."""
+    relearn = _with_learning_mode_choice(hass)
+    client = await hass_ws_client(hass)
+
+    changed = await _call(
+        client, type=f"{DOMAIN}/cycles/set_learning_mode", entry_id=DEVICE_ID, mode="rise_fit"
+    )
+    again = await _call(
+        client, type=f"{DOMAIN}/cycles/set_learning_mode", entry_id=DEVICE_ID, mode="rise_fit"
+    )
+
+    assert changed["result"] == {"changed": True, "learning_mode": "rise_fit"}
+    assert again["result"] == {"changed": False, "learning_mode": "rise_fit"}
+    relearn.assert_awaited_once()
+
+
+async def test_only_an_administrator_chooses_the_learning_mode(
+    hass: HomeAssistant,
+    stack: LearningStack,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+) -> None:
+    relearn = _with_learning_mode_choice(hass)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    response = await _call(
+        client, type=f"{DOMAIN}/cycles/set_learning_mode", entry_id=DEVICE_ID, mode="rise_fit"
+    )
+
+    assert response["error"]["code"] == "unauthorized"
+    relearn.assert_not_awaited()
+
+
+async def test_the_learning_mode_cannot_change_before_the_device_is_loaded(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client, type=f"{DOMAIN}/cycles/set_learning_mode", entry_id=DEVICE_ID, mode="rise_fit"
+    )
+
+    assert response["error"]["code"] == "not_found"
+
+
+async def test_preheats_give_the_confidence_of_each_learning_mode(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """The card compares the learning modes on arrivals (#351)."""
+    from dataclasses import replace
+
+    stack.arrival_store.outcomes = [
+        make_preheat_outcome(-5.0, days_ago=2, now=STACK_NOW),
+        replace(
+            make_preheat_outcome(3.0, days_ago=1, now=STACK_NOW),
+            learning_mode=CycleDetectionMode.RISE_FIT,
+        ),
+    ]
+    client = await hass_ws_client(hass)
+
+    result = (await _call(client, type=f"{DOMAIN}/preheats", entry_id=DEVICE_ID))["result"]
+
+    by_mode = result["confidence_by_mode"]
+    assert set(by_mode) == {"thresholds", "rise_fit"}
+    assert by_mode["rise_fit"]["preheats_count"] == 1
+    assert by_mode["rise_fit"]["median_error_minutes"] == 3.0
+    assert result["outcomes"][0]["learning_mode"] == "rise_fit"

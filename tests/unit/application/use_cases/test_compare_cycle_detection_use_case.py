@@ -89,7 +89,7 @@ class _Fixture:
             device_id=DEVICE,
             read_history=self._read,
             detectors={THRESHOLDS: thresholds, RISE_FIT: rise_fit},
-            learning_mode=THRESHOLDS,
+            learning_mode=lambda: THRESHOLDS,
             contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
             exclusion_storage=self.exclusions,
         )
@@ -190,7 +190,7 @@ class TestRefusedRequests:
             device_id=DEVICE,
             read_history=fixture._read,
             detectors={THRESHOLDS: _Detector()},
-            learning_mode=THRESHOLDS,
+            learning_mode=lambda: THRESHOLDS,
             contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
             exclusion_storage=fixture.exclusions,
         )

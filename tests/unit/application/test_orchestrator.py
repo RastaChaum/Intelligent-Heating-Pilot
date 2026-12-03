@@ -504,3 +504,12 @@ class TestPredictionConfidence:
 
         tracker.note_user_change.assert_called_once()
         tracker.reset.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_change_of_learning_mode_keeps_the_arrivals(
+        self, orchestrator: HeatingOrchestrator, tracker: Mock
+    ) -> None:
+        """The arrivals compare the learning modes: relearning for a new mode keeps them (#351)."""
+        await orchestrator.reset_all_learning_data("device", keep_arrivals=True)
+
+        tracker.reset.assert_not_awaited()
