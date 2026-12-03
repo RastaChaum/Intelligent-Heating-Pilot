@@ -16,6 +16,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.intelligent_heating_pilot.application.use_cases import (
+    CompareCycleDetectionUseCase,
+)
 from custom_components.intelligent_heating_pilot.const import (
     CONF_CLIMATE_ENTITY,
     CONF_SCHEDULER_ENTITIES,
@@ -24,7 +27,22 @@ from custom_components.intelligent_heating_pilot.const import (
 from custom_components.intelligent_heating_pilot.domain.interfaces.device_config_reader_interface import (
     DeviceConfig,
 )
+from custom_components.intelligent_heating_pilot.domain.services.contextual_lhs_calculator_service import (
+    ContextualLHSCalculatorService,
+)
+from custom_components.intelligent_heating_pilot.domain.services.rise_cycle_extraction_service import (
+    RiseCycleExtractionService,
+)
+from custom_components.intelligent_heating_pilot.domain.services.rise_identification_service import (
+    RiseIdentificationService,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects import HeatingCycle
+from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+    CycleDetectionMode,
+)
+from custom_components.intelligent_heating_pilot.domain.value_objects.historical_data import (
+    HistoricalDataSet,
+)
 from custom_components.intelligent_heating_pilot.heating_application import HeatingApplication
 from custom_components.intelligent_heating_pilot.infrastructure.websocket_api import (
     async_register_websocket_api,
@@ -35,7 +53,7 @@ from tests.cycle_exclusion_stack import (
     LearningStack,
     build_learning_stack,
 )
-from tests.unit.domain.fixtures import make_preheat_outcome
+from tests.unit.domain.fixtures import ClimateHistoryBuilder, make_preheat_outcome, ramp
 
 DAY = datetime(2026, 11, 20, 5, 0, tzinfo=UTC)
 
@@ -284,3 +302,120 @@ async def test_preheats_return_the_measured_arrivals(
     # -5 min scores 0.99, 25 min late 0.47; weighted by age, then scaled for two preheats
     assert result["confidence"]["confidence"] == pytest.approx(0.29, abs=0.01)
     assert result["confidence"]["priority"] == "comfort"
+
+
+RISE_DAY = datetime(2026, 11, 28, tzinfo=UTC)
+
+
+def _rise_history() -> HistoricalDataSet:
+    """A setpoint step at 05:33 and a room warming by 1 °C/h after 45 minutes of dead time."""
+    history = ClimateHistoryBuilder(RISE_DAY, "climate.bedroom")
+    history.state(240).target(240, 17.0).indoor(240, 17.0).target(333, 19.5)
+    for minute in range(333, 571, 5):
+        history.state(minute, action="heating")
+    history.indoor_curve(333, 570, ramp(17.0, 378, 1.0))
+    return history.build()
+
+
+def _with_detection(hass: HomeAssistant, stack: LearningStack) -> None:
+    """Let the device compare its detection modes on a fixed history."""
+
+    async def read_history(_start: datetime, _end: datetime) -> HistoricalDataSet:
+        return _rise_history()
+
+    hass.data[DOMAIN][DEVICE_ID]._cycle_detection = CompareCycleDetectionUseCase(
+        device_id=DEVICE_ID,
+        read_history=read_history,
+        detectors={
+            CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(RiseIdentificationService())
+        },
+        learning_mode=CycleDetectionMode.RISE_FIT,
+        contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
+        exclusion_storage=stack.exclusion_storage,
+    )
+
+
+async def test_instances_name_the_detection_modes(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """The card offers the modes a device can compare (#351)."""
+    client = await hass_ws_client(hass)
+    before = await _call(client, type=f"{DOMAIN}/instances")
+    _with_detection(hass, stack)
+
+    after = await _call(client, type=f"{DOMAIN}/instances")
+
+    assert before["result"]["instances"][0]["detection"] is None
+    assert after["result"]["instances"][0]["detection"] == {
+        "modes": ["rise_fit"],
+        "learning_mode": "rise_fit",
+    }
+
+
+async def test_detect_returns_the_cycles_of_a_mode_and_every_summary(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """The card lists the cycles a mode detects on the period it shows (#351)."""
+    _with_detection(hass, stack)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client,
+        type=f"{DOMAIN}/cycles/detect",
+        entry_id=DEVICE_ID,
+        start_time="2026-11-28T00:00:00+00:00",
+        end_time="2026-11-29T00:00:00+00:00",
+        mode="rise_fit",
+    )
+
+    result = response["result"]
+    assert result["mode"] == result["learning_mode"] == "rise_fit"
+    assert result["start_time"] == "2026-11-28T00:00:00+00:00"
+    (cycle,) = result["cycles"]
+    assert cycle["id"] == "2026-11-28T05:33:00+00:00"
+    assert cycle["learning"] == {"used": True, "reason": "used"}
+    assert cycle["heating_slope"] == pytest.approx(1.0, abs=0.05)
+    assert cycle["fit"]["rmse"] < 0.1
+    assert cycle["fit"]["r_squared"] > 0.9
+    assert result["summary"]["total"] == result["summary"]["used"] == 1
+    (summary,) = result["summaries"]
+    assert summary["mode"] == "rise_fit"
+    assert summary["median_dead_time_minutes"] == pytest.approx(45.0, abs=5.0)
+    assert summary["reasons"] == {"used": 1}
+
+
+async def test_detect_refuses_a_period_too_long(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    _with_detection(hass, stack)
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client,
+        type=f"{DOMAIN}/cycles/detect",
+        entry_id=DEVICE_ID,
+        start_time="2026-11-01T00:00:00+00:00",
+        end_time="2026-11-29T00:00:00+00:00",
+        mode="rise_fit",
+    )
+
+    assert response["success"] is False
+    assert response["error"]["code"] == "invalid_format"
+
+
+async def test_detect_before_the_device_is_loaded_is_not_found(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    client = await hass_ws_client(hass)
+
+    response = await _call(
+        client,
+        type=f"{DOMAIN}/cycles/detect",
+        entry_id=DEVICE_ID,
+        start_time="2026-11-28T00:00:00+00:00",
+        end_time="2026-11-29T00:00:00+00:00",
+        mode="thresholds",
+    )
+
+    assert response["success"] is False
+    assert response["error"]["code"] == "not_found"

@@ -8,29 +8,39 @@ HeatingCycleService where a scenario says so.
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from custom_components.intelligent_heating_pilot.application.use_cases import (
+    CompareCycleDetectionUseCase,
+)
+from custom_components.intelligent_heating_pilot.domain.services.contextual_lhs_calculator_service import (
+    ContextualLHSCalculatorService,
+)
 from custom_components.intelligent_heating_pilot.domain.services.heating_cycle_service import (
     HeatingCycleService,
 )
 from custom_components.intelligent_heating_pilot.domain.services.learning_cycle_filter import (
     is_learnable_cycle,
 )
+from custom_components.intelligent_heating_pilot.domain.services.rise_cycle_extraction_service import (
+    RiseCycleExtractionService,
+)
 from custom_components.intelligent_heating_pilot.domain.services.rise_identification_service import (
     RiseIdentificationService,
 )
-from custom_components.intelligent_heating_pilot.domain.services.shadow_cycle_extraction_service import (
-    ShadowCycleExtractionService,
+from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+    LEARNING_DETECTION_MODE,
+    CycleDetectionMode,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
     AnchorKind,
     RiseEnd,
 )
+from tests.cycle_exclusion_stack import InMemoryExclusionStorage
 from tests.unit.domain.fixtures import ClimateHistoryBuilder, ramp
 
 scenarios("cycle_identification_from_rise.feature")
@@ -201,21 +211,28 @@ def when_identify(rise_context: dict[str, Any]) -> None:
     )
 
 
-@when("IHP extracts the heating cycles with the shadow identification")
-def when_extract_with_shadow(
-    rise_context: dict[str, Any], caplog: pytest.LogCaptureFixture
-) -> None:
+@when("the card compares the cycle detection modes on that day, listing the rise fit")
+def when_compare(rise_context: dict[str, Any]) -> None:
     start, end = _window()
     history = rise_context["history"].build()
-    shadow = ShadowCycleExtractionService(HeatingCycleService(), RiseIdentificationService())
-    with caplog.at_level(logging.INFO):
-        rise_context["cycles"] = asyncio.run(
-            shadow.extract_heating_cycles(DEVICE_ID, history, start, end)
-        )
-    rise_context["current_cycles"] = asyncio.run(
-        HeatingCycleService().extract_heating_cycles(DEVICE_ID, history, start, end)
+
+    async def read_history(_start: datetime, _end: datetime) -> Any:
+        return history
+
+    use_case = CompareCycleDetectionUseCase(
+        device_id=DEVICE_ID,
+        read_history=read_history,
+        detectors={
+            CycleDetectionMode.THRESHOLDS: HeatingCycleService(),
+            CycleDetectionMode.RISE_FIT: RiseCycleExtractionService(RiseIdentificationService()),
+        },
+        learning_mode=LEARNING_DETECTION_MODE,
+        contextual_lhs_calculator=ContextualLHSCalculatorService(local_tz=UTC),
+        exclusion_storage=InMemoryExclusionStorage(),
     )
-    rise_context["log"] = caplog.text
+    rise_context["comparison"] = asyncio.run(
+        use_case.compare(start, end, CycleDetectionMode.RISE_FIT)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -280,11 +297,33 @@ def then_current_rejects(rise_context: dict[str, Any]) -> None:
     assert not any(is_learnable_cycle(cycle) for cycle in cycles)
 
 
-@then("the extracted cycles are those of the current extraction")
-def then_cycles_unchanged(rise_context: dict[str, Any]) -> None:
-    assert rise_context["cycles"] == rise_context["current_cycles"]
+def _summary(rise_context: dict[str, Any], mode: CycleDetectionMode) -> Any:
+    return next(s for s in rise_context["comparison"].summaries if s.mode is mode)
 
 
-@then(parsers.parse("the shadow identification of {count:d} rise is logged"))
-def then_shadow_logged(rise_context: dict[str, Any], count: int) -> None:
-    assert f": {count} rises (" in rise_context["log"]
+@then("the rise fit detects 1 cycle, which learning would use")
+def then_rise_fit_summary(rise_context: dict[str, Any]) -> None:
+    summary = _summary(rise_context, CycleDetectionMode.RISE_FIT)
+    assert (summary.total, summary.used) == (1, 1)
+
+
+@then("the thresholds detect 1 cycle, which learning would not use")
+def then_thresholds_summary(rise_context: dict[str, Any]) -> None:
+    summary = _summary(rise_context, CycleDetectionMode.THRESHOLDS)
+    assert (summary.total, summary.used) == (1, 0)
+    assert summary.reasons == {"no_heating_slope": 1}
+
+
+@then(
+    parsers.parse(
+        "the listed cycle has a heating slope of {slope:g} °C/h, within {tolerance:g} °C/h"
+    )
+)
+def then_listed_slope(rise_context: dict[str, Any], slope: float, tolerance: float) -> None:
+    [insight] = rise_context["comparison"].cycles
+    assert insight.cycle.avg_heating_slope == pytest.approx(slope, abs=tolerance)
+
+
+@then("IHP still learns from the thresholds")
+def then_learning_mode(rise_context: dict[str, Any]) -> None:
+    assert rise_context["comparison"].learning_mode is CycleDetectionMode.THRESHOLDS

@@ -147,6 +147,50 @@ function relearn(model) {
   model.slopes = slopesOf(model.cycles);
 }
 
+const median = (values) => {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/** What a detection mode would find on a period (#351): the rise fit sees a longer dead time. */
+function detectedCycles(cycles, mode, from, to) {
+  const within = cycles.filter((c) => Date.parse(c.start_time) < to && Date.parse(c.end_time) > from);
+  return within.map((c, index) => {
+    const base = { ...c, excluded: false, exclusion_reason: null, outdated_format: false, missing_information: [] };
+    if (mode === "thresholds") {
+      const reason = c.learning.reason === "excluded" ? "excluded" : c.disturbed ? "disturbed" : c.learning.reason;
+      return { ...base, excluded: reason === "excluded", learning: { used: reason === "used", reason } };
+    }
+    const deadTime = 38 + (index % 3) * 6;
+    const phaseStart = Date.parse(c.start_time) + deadTime * MIN;
+    const reason = c.disturbed ? "disturbed" : index % 5 === 4 ? "not_identifiable" : "used";
+    return {
+      ...base,
+      dead_time_minutes: deadTime,
+      heating_phase_start: new Date(phaseStart).toISOString(),
+      heating_slope: Math.round(c.heating_slope * 1.18 * 1000) / 1000,
+      fit: { pre_slope: -0.05, rmse: reason === "used" ? 0.028 : 0.19, r_squared: reason === "used" ? 0.987 : 0.42, points: Math.round(c.duration_minutes) + 1 },
+      learning: { used: reason === "used", reason },
+    };
+  });
+}
+
+function detectionSummary(mode, cycles) {
+  const used = cycles.filter((c) => c.learning.used);
+  const reasons = {};
+  for (const c of cycles) reasons[c.learning.reason] = (reasons[c.learning.reason] || 0) + 1;
+  return {
+    mode,
+    total: cycles.length,
+    used: used.length,
+    median_slope: median(used.map((c) => c.heating_slope)),
+    median_dead_time_minutes: median(used.map((c) => c.dead_time_minutes)),
+    reasons,
+  };
+}
+
 export function createMockHass({ language = "en", admin = true } = {}) {
   const now = Date.now();
   const sim = simulate(now);
@@ -221,6 +265,7 @@ export function createMockHass({ language = "en", admin = true } = {}) {
       dead_time: "sensor.bedroom_dead_time",
       enabled_switch: "switch.bedroom_ihp_preheating",
     },
+    detection: { modes: ["thresholds", "rise_fit"], learning_mode: "thresholds" },
   };
   const summary = () => ({
     total: model.cycles.length,
@@ -232,6 +277,29 @@ export function createMockHass({ language = "en", admin = true } = {}) {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
     "intelligent_heating_pilot/cycles": () => ({ retention_days: 30, cycles: model.cycles, summary: summary() }),
     "intelligent_heating_pilot/slopes": () => model.slopes,
+    "intelligent_heating_pilot/cycles/detect": (msg) => {
+      const from = Date.parse(msg.start_time);
+      const to = Date.parse(msg.end_time);
+      const byMode = Object.fromEntries(
+        instance.detection.modes.map((mode) => [mode, detectedCycles(model.cycles, mode, from, to)]),
+      );
+      const cycles = byMode[msg.mode];
+      return {
+        mode: msg.mode,
+        learning_mode: instance.detection.learning_mode,
+        start_time: msg.start_time,
+        end_time: msg.end_time,
+        cycles,
+        summary: {
+          total: cycles.length,
+          used: cycles.filter((c) => c.learning.used).length,
+          excluded: cycles.filter((c) => c.excluded).length,
+          regulation: 0,
+          outdated: 0,
+        },
+        summaries: instance.detection.modes.map((mode) => detectionSummary(mode, byMode[mode])),
+      };
+    },
     "intelligent_heating_pilot/preheats": () => ({
       preheats: [],
       outcomes: [

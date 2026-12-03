@@ -28,6 +28,20 @@ class TestRiseFit:
 
         assert fit.ramp_minutes == 30.0
 
+    def test_the_fitted_temperature_follows_the_three_pieces(self) -> None:
+        fit = make_rise_fit(
+            start_level=18.0,
+            pre_slope_per_hour=-0.6,
+            dead_time_minutes=30.0,
+            slope_per_hour=1.2,
+            plateau_minutes=80.0,
+        )
+
+        assert fit.temperature_at(0) == pytest.approx(18.0)
+        assert fit.temperature_at(30) == pytest.approx(17.7)
+        assert fit.temperature_at(80) == pytest.approx(18.7)
+        assert fit.temperature_at(120) == pytest.approx(18.7)
+
 
 class TestWallTime:
     def test_heating_time_stops_during_a_bridged_shedding(self) -> None:

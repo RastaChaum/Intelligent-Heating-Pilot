@@ -17,12 +17,21 @@ from custom_components.intelligent_heating_pilot.domain.constants import (
     LEGACY_MINIMUM_REALISTIC_LHS,
 )
 from custom_components.intelligent_heating_pilot.domain.services.learning_cycle_filter import (
+    CycleLearningVerdict,
     filter_learnable_cycles,
     is_learnable_cycle,
     is_usable_lhs,
+    learning_verdict,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating import HeatingCycle
-from tests.unit.domain.fixtures import create_test_heating_cycle, get_test_datetime
+from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
+    RiseVerdict,
+)
+from tests.unit.domain.fixtures import (
+    create_test_heating_cycle,
+    get_test_datetime,
+    make_rise_fit,
+)
 
 DEVICE_ID = "climate.test_vtherm"
 
@@ -132,3 +141,38 @@ class TestUsableLearnedSlope:
     def test_missing_or_non_positive_slope_is_not_usable(self, lhs: float | None) -> None:
         """Such a slope would make the anticipation infinite or negative."""
         assert not is_usable_lhs(lhs)
+
+
+class TestCyclesDetectedFromTheRise:
+    """A cycle of the rise fit mode carries the verdict of its rise (#351)."""
+
+    @pytest.mark.parametrize(
+        ("rise_verdict", "expected"),
+        [
+            (RiseVerdict.LEARNABLE, CycleLearningVerdict.USED),
+            (RiseVerdict.DISTURBED, CycleLearningVerdict.DISTURBED),
+            (RiseVerdict.NOT_IDENTIFIABLE, CycleLearningVerdict.NOT_IDENTIFIABLE),
+            (RiseVerdict.IMPLAUSIBLE_SLOPE, CycleLearningVerdict.IMPLAUSIBLE_SLOPE),
+        ],
+    )
+    def test_the_rise_verdict_decides(
+        self, rise_verdict: RiseVerdict, expected: CycleLearningVerdict
+    ) -> None:
+        # A flat measured cycle the thresholds would reject: the rise verdict wins
+        cycle = replace(_cycle(0.0), fit=make_rise_fit(), identification_verdict=rise_verdict)
+
+        assert learning_verdict(cycle) is expected
+
+    def test_an_excluded_cycle_stays_excluded(self) -> None:
+        cycle = replace(
+            _cycle(1.0),
+            identification_verdict=RiseVerdict.LEARNABLE,
+            excluded=True,
+        )
+
+        assert learning_verdict(cycle) is CycleLearningVerdict.EXCLUDED
+
+    def test_the_slope_is_the_fitted_one(self) -> None:
+        cycle = replace(_cycle(2.0), fit=make_rise_fit(slope_per_hour=0.33))
+
+        assert cycle.avg_heating_slope == 0.33

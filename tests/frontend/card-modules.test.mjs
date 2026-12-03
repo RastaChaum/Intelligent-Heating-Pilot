@@ -24,11 +24,14 @@ import {
   anticipationsFromHistory,
   arrivalSummary,
   climateSeries,
+  comparisonRows,
   contextualHour,
   cycleBands,
+  cycleSources,
   cyclesInScope,
   defaultDays,
   deriveState,
+  detectionRange,
   filterCycles,
   lastCycle,
   newestFirst,
@@ -422,4 +425,33 @@ test("a cycle curve uses the recorder points within its span, else its stored va
     { t: Date.parse("2026-11-30T06:00:00Z"), v: 18 },
   ];
   assert.deepEqual(curveSeries(cycle, points).map((p) => p.v), [18]);
+});
+
+test("the cycle list offers the stored cycles, then each detection mode (#351)", () => {
+  assert.deepEqual(cycleSources(null), ["stored"]);
+  assert.deepEqual(cycleSources({ modes: ["thresholds", "rise_fit"] }), ["stored", "thresholds", "rise_fit"]);
+});
+
+test("a live detection covers the period shown, never past now (#351)", () => {
+  assert.deepEqual(detectionRange({ start: 100, end: 500 }, 300), { start: 100, end: 300 });
+  assert.deepEqual(detectionRange({ start: 100, end: 200 }, 300), { start: 100, end: 200 });
+});
+
+test("the comparison flags the mode learned from and counts the unused cycles (#351)", () => {
+  const rows = comparisonRows(
+    [
+      { mode: "thresholds", total: 4, used: 1, reasons: { used: 1, no_heating_slope: 3 } },
+      { mode: "rise_fit", total: 4, used: 3, reasons: { used: 3, not_identifiable: 1 } },
+    ],
+    "thresholds",
+  );
+
+  assert.deepEqual(
+    rows.map((r) => [r.mode, r.learning, r.unused]),
+    [
+      ["thresholds", true, 3],
+      ["rise_fit", false, 1],
+    ],
+  );
+  assert.deepEqual(comparisonRows(undefined, "thresholds"), []);
 });
