@@ -112,6 +112,8 @@ not, the card says why:
 | The room never warmed up | The room did not gain enough to end the dead time. |
 | No heating after the dead time | The room did not warm up after the dead time. |
 | Too slow for the former rule | A cycle stored in an older format, slower than 0.2 °C/h. |
+| No clear rise in the temperature | *Rise fit* only: the fitted rise does not describe the readings well enough. |
+| Slope far above the other cycles | *Rise fit* only: more than three times the median slope of the period. |
 
 A thermostat driven by TPI often holds the room a few tenths below its target with short
 heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP names it a
@@ -126,6 +128,31 @@ dashed; move the pointer over it to read the temperature), all its values and th
 longer has the cycle, the card draws it from its stored values and says so.
 
 ![Details of a cycle](images/card-details-en.png)
+
+### Comparing the detection modes
+
+IHP can find heating cycles in more than one way. The **Cycles** switch above the list
+chooses what it shows:
+
+- **Learned**: the cycles IHP stored and learns from (the default).
+- **Thresholds**: the cycles found live, on the period the timeline shows, the way IHP learns
+  today: the dead time ends at the first reading 0.2 °C above the start.
+- **Rise fit**: the cycles found live by anchoring each rise on the start of the heating demand
+  and fitting the dead time and the slope on the whole rise, so one noisy reading does not
+  decide them. A load shedding of up to 15 minutes is left out of the heating time; a longer
+  one makes the cycle disturbed.
+
+With a live mode, the card reads the period from the recorder, runs every mode on it and
+shows them side by side: cycles detected, learnable ones, their median slope and dead time.
+Navigate the timeline to compare another period (up to 7 days at once). Open a *rise fit*
+cycle to see how well the model fits it: its error (RMSE, in °C; good fits stay around
+0.03 °C and above 0.15 °C a cycle is not learnable) and the share of the rise it explains
+(R², from 0 to 1; below 0.5 a cycle is not learnable).
+
+Nothing is stored and learning does not change: cycles found live cannot be excluded, and
+IHP keeps learning from the thresholds.
+
+![Detection modes compared](images/card-compare-en.png)
 
 ## Excluding a cycle
 
@@ -185,11 +212,12 @@ The card reads everything through WebSocket commands you can use too. All are pr
 
 | Command | Parameters | Returns |
 | --- | --- | --- |
-| `instances` | – | the IHP devices with their climate entity, schedulers, enabled state and sensor entity ids |
+| `instances` | – | the IHP devices with their climate entity, schedulers, enabled state, sensor entity ids and detection modes |
 | `cycles` | `entry_id` | every stored cycle with its values, derived values, contextual hour, learning verdict, exclusion and format |
 | `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
 | `preheats` | `entry_id` | the preheat IHP is driving, if any |
 | `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
+| `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 
 A cycle is identified by its start time (`id`, ISO 8601 in UTC).

@@ -8,11 +8,11 @@ implementation_reviewer_agent: speckit.review
 review_status: approved
 ---
 
-# Feature Specification: Identify Heating Cycles From the Temperature Response (Shadow Mode)
+# Feature Specification: Identify Heating Cycles From the Temperature Response
 
 **Feature Branch**: `ccr-c17d5884-wpbyt8`
 **Created**: 2026-12-02
-**Status**: Implemented (shadow mode)
+**Status**: Implemented (detection modes compared in the card; learning unchanged)
 **Input**: GitHub issue #351 — "Detect heating cycles from the temperature response: anchor on the
 heating demand, follow the rise to the target, fit dead time and slope"
 
@@ -37,8 +37,10 @@ the whole rise — and a three-step path: a new domain service behind an interfa
 **shadow mode** next to the current one, then a switch once it is at least as good on every
 observed case.
 
-This specification covers the first two steps. The switch is a later change, decided on the
-shadow logs of real installations.
+This specification covers the first two steps. The validation is not done through logs but in
+the card (2026-12-03 clarification): the new identifier is a second **detection mode** next to
+the current one, both run live from the recorder on the period the card shows and compared side
+by side. Letting a device learn from another mode is a later change (PR 2).
 
 ## Clarifications
 
@@ -88,7 +90,7 @@ shadow logs of real installations.
      reference slope (sun or cooking during the demand, until #310);
   4. **learnable** otherwise.
 - Q: Reference slope for the plausibility check? → A: The interface takes it as an optional
-  input. In shadow mode it is the median slope of the learnable rises of the same extraction
+  input. In the rise fit mode it is the median slope of the learnable rises of the same extraction
   period, when there are at least `RISE_PLAUSIBILITY_MIN_REFERENCES` (3); otherwise the check is
   skipped. The switch will pass the device's learned slope instead.
 - Q: Is a short load shedding still bridged? → A: Yes (session 2026-12-03: load shedding is
@@ -108,11 +110,30 @@ shadow logs of real installations.
 - Q: Option to turn it off? → A: No. It reads data already fetched, costs a few milliseconds per
   rise (prefix sums make each hinge pair O(1)) and changes no state.
 
+### Session 2026-12-03 (supersedes the shadow-mode answers above)
+
+- Q: How is the new identifier validated? → A: Not through logs. The Lovelace card switches its
+  cycle list between the learned cycles and the cycles each detection mode finds live on the
+  period it shows, read from the recorder, with a side-by-side summary. The shadow service and
+  its logs are removed.
+- Q: How are modes plugged in? → A: `CycleDetectionMode` (`thresholds`, `rise_fit`) maps each
+  mode to an `IHeatingCycleService`. `rise_fit` converts each rise into a `HeatingCycle` that
+  carries its `RiseFit` and `identification_verdict`; `learning_verdict` maps the latter.
+  `LEARNING_DETECTION_MODE` stays `thresholds`: learning, storage and the stored cycles are
+  unchanged.
+- Q: Cost and limits of a live comparison? → A: One recorder read per request, under the
+  extraction semaphore, every mode run on it; periods up to 14 days (`MAX_COMPARED_DAYS`), the
+  card asks for at most 7. Nothing is stored.
+- Q: Exclusions? → A: Applied to the learning mode only, so its cycles read as in the stored
+  list; cycles found live cannot be excluded.
+- Q: Load shedding? → A: Frequent and short (≤ ~15 min): bridged, left out of the heating time;
+  longer ones end the rise as disturbed (see above).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 — A preheat with one noisy reading is identified (Priority: P1)
 
-The maintainer sees, in the shadow logs, the dead time and slope of a preheat the current
+The maintainer sees, in the card, the dead time and slope of a preheat the current
 detection rejects because of one outlier reading.
 
 **Independent Test**: Run the identifier on a 2026-11-28-shaped history.
@@ -140,14 +161,15 @@ detection rejects because of one outlier reading.
    room drops 1.5 °C, then closed (mode back to heat), **When** the rises are identified,
    **Then** there is one rise, anchored on the restart, ending when the room reaches its target.
 
-### User Story 4 — Shadow mode leaves learning untouched (Priority: P1)
+### User Story 4 — The card compares the detection modes on the day it shows (Priority: P1)
 
 **Acceptance Scenarios**:
 
-1. **Given** a history, **When** cycles are extracted through the shadow service, **Then** the
-   cycles returned are exactly those of the current service.
-2. **Given** an identifier that raises, **When** cycles are extracted, **Then** the current cycles
-   are returned and a warning is logged.
+1. **Given** the 2026-11-28-shaped day, **When** the card compares the detection modes listing the
+   rise fit, **Then** the rise fit lists one used cycle of 0.33 ± 0.03 °C/h, the thresholds one
+   cycle not used (`no_heating_slope`), and the learning mode is still `thresholds`.
+2. **Given** a mode whose data is missing, **When** the modes are compared, **Then** that mode
+   detects nothing and the others are still listed.
 
 ### Edge Cases
 
@@ -179,12 +201,15 @@ detection rejects because of one outlier reading.
 - **FR-004**: `HeatingRise` MUST carry the anchor (time, kind), the end (time, reason), the
   start, target and end temperatures, the number of readings, the fit (or none), the disturbance
   flag and the verdict; it MUST tell whether it was aborted and whether it is learnable.
-- **FR-005**: `ShadowCycleExtractionService` MUST implement `IHeatingCycleService` by delegating
-  to the current service, returning its cycles unchanged, then identifying the rises of the same
-  history and logging the comparison as clarified. Any exception of the identifier MUST be
-  caught and logged as a warning.
-- **FR-006**: The integration MUST wire the shadow service around `HeatingCycleService`, with the
-  device's `temp_delta_threshold`.
+- **FR-005**: `RiseCycleExtractionService` MUST implement `IHeatingCycleService`: identify the
+  rises, flag implausible slopes against the period's median, convert each into a `HeatingCycle`
+  carrying its fit and verdict.
+- **FR-006**: The integration MUST wire both modes, learn from `LEARNING_DETECTION_MODE`, and
+  expose `CompareCycleDetectionUseCase` through the `cycles/detect` WebSocket command; `instances`
+  MUST list the modes of each device.
+- **FR-009**: The card MUST switch its cycle list between the learned cycles and each mode run
+  live on the period shown, show a summary per mode (detected, learnable, median slope and dead
+  time) and the fit quality of a cycle; cycles found live MUST NOT be excludable.
 - **FR-007**: The heating-state helpers (heating mode, heating action, disturbance presets) MUST be
   shared by both services, not duplicated.
 - **FR-008**: All new code MUST live in the domain layer (no `homeassistant.*` import) except the
@@ -199,12 +224,11 @@ detection rejects because of one outlier reading.
 
 ### Documentation Requirements *(mandatory)*
 
-- **DR-001**: `CHANGELOG.md` MUST list the shadow identifier under Unreleased, and say that
-  learning is unchanged.
-- **DR-002**: `docs/architecture/` MUST describe the identifier and its shadow mode next to the
-  cycle extraction.
-- **DR-003**: All documentation and code in English; `README.md` is not changed (no user-visible
-  behaviour).
+- **DR-001**: `CHANGELOG.md` MUST list the comparison of detection modes under Unreleased, and
+  say that learning is unchanged.
+- **DR-002**: `docs/architecture/` MUST describe the detection modes and their comparison.
+- **DR-003**: `docs/users/CARD.md` MUST describe the switch, the comparison, the new reasons and
+  the `cycles/detect` command. All documentation and code in English; `README.md` is not changed.
 
 ### Key Entities
 
@@ -230,11 +254,12 @@ detection rejects because of one outlier reading.
 
 ## Out of Scope
 
-- Switching learning, storage, the card or the API to the identified rises.
+- Learning from another mode, per device, and comparing the modes by prediction confidence
+  (PR 2).
 - Removing the current rules (`DEAD_TIME_TEMP_RISE_C`, `PLATEAU_*`, grace, split, duration
   guards, regulation verdict): they go with the switch.
-- A first-order (exponential) model near the target; the shadow logs will tell whether the linear
-  ramp is enough.
+- A first-order (exponential) model near the target; the comparison in the card will tell
+  whether the linear ramp is enough.
 - Removing the heat of other sources (#310), central boiler state (#281), dead time after a pause
   (#338).
 
@@ -253,15 +278,20 @@ detection rejects because of one outlier reading.
   `flag_implausible_slopes`.
 - `domain/interfaces/cycle_identifier_interface.py`: `ICycleIdentifier`.
 - `domain/services/rise_identification_service.py`: `RiseIdentificationService`.
-- `domain/services/shadow_cycle_extraction_service.py`: `ShadowCycleExtractionService` and the
-  pairing of rises with current cycles.
+- `domain/value_objects/cycle_detection_mode.py`: `CycleDetectionMode`, `LEARNING_DETECTION_MODE`.
+- `domain/services/rise_cycle_extraction_service.py`: `rise_to_cycle`, `RiseCycleExtractionService`.
+- `domain/services/history_reading.py`: `read_period_history`, shared with the extraction queue.
+- `application/use_cases/compare_cycle_detection_use_case.py`: `CompareCycleDetectionUseCase`.
+- `infrastructure/websocket_api.py`: `cycles/detect`, detection modes in `instances`, fit values.
 - `heating_application.py`: wiring.
+- `frontend/`: `detectCycles`, the source switch, the comparison, the fit values, EN/FR strings.
 
 ## Tasks
 
 1. design: this specification.
 2. test: BDD feature `cycle_identification_from_rise.feature` (stories 1–4) and unit tests for
-   the fit, the segmenter, the verdicts, the identification service and the shadow service.
+   the fit, the segmenter, the verdicts, the identification service, the conversion to cycles,
+   the comparison use case, the WebSocket command and the card modules.
 3. feat: constants, value objects, shared heating-state helpers, segmenter, fit, verdicts,
-   identification service, shadow service, wiring.
-4. docs: CHANGELOG and the architecture description.
+   identification service, detection modes, comparison, WebSocket command, card.
+4. docs: CHANGELOG, the architecture description and the card guide.
