@@ -38,6 +38,10 @@ export const detectCycles = (hass, entryId, start, end, mode) =>
     mode,
   });
 
+/** Learn from another cycle detection mode, from the recorder history (#351; administrators). */
+export const setLearningMode = (hass, entryId, mode) =>
+  hass.callWS({ type: `${PREFIX}/cycles/set_learning_mode`, entry_id: entryId, mode });
+
 export const resetLearning = (hass, entityId) =>
   hass.callService(PREFIX, "reset_learning", { entity_id: entityId });
 

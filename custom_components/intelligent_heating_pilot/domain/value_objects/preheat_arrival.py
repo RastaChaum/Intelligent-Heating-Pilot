@@ -13,6 +13,7 @@ from enum import Enum
 from typing import Any
 
 from ..constants import ARRIVAL_MAX_READINGS
+from .cycle_detection_mode import DEFAULT_LEARNING_DETECTION_MODE, CycleDetectionMode
 
 
 def _require_aware(*moments: datetime) -> None:
@@ -81,6 +82,8 @@ class ArrivalObservation:
         started_at: When IHP started driving the preheat (timezone-aware).
         readings: Room temperatures seen since the start, oldest first, one per change.
         exclusion: Why the preheat will not count, None while it does.
+        learning_mode: The cycle detection mode learning used when the preheat started, so the
+            modes can be compared on arrivals (#351).
     """
 
     timeslot_id: str
@@ -91,6 +94,7 @@ class ArrivalObservation:
     started_at: datetime
     readings: tuple[TemperatureReading, ...] = ()
     exclusion: ArrivalExclusionReason | None = None
+    learning_mode: CycleDetectionMode = DEFAULT_LEARNING_DETECTION_MODE
 
     def __post_init__(self) -> None:
         """Validate the observation.
@@ -148,6 +152,8 @@ class PreheatOutcome:
         slope: Heating slope the anticipation used, in °C/h; None when unknown.
         tolerance_minutes: Error within which the arrival counts as on time.
         exclusion: Why the preheat is left out of the confidence, None when it counts.
+        learning_mode: The cycle detection mode learning used when the preheat started (#351).
+            Preheats measured before modes could be chosen were driven by the thresholds.
     """
 
     timeslot_id: str
@@ -161,6 +167,7 @@ class PreheatOutcome:
     slope: float | None
     tolerance_minutes: float
     exclusion: ArrivalExclusionReason | None = None
+    learning_mode: CycleDetectionMode = DEFAULT_LEARNING_DETECTION_MODE
 
     def __post_init__(self) -> None:
         """Validate the outcome.

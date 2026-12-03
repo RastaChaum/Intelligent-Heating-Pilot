@@ -122,16 +122,18 @@ class HeatingOrchestrator:
         _LOGGER.info("Preheating disabled")
         _LOGGER.debug("Exiting HeatingOrchestrator.disable_preheating()")
 
-    async def reset_all_learning_data(self, device_id: str) -> None:
+    async def reset_all_learning_data(self, device_id: str, keep_arrivals: bool = False) -> None:
         """Reset all learned data (LHS + cycles + dead time), in storage and memory.
 
         Args:
             device_id: Device identifier
+            keep_arrivals: Keep the measured preheat arrivals: a change of learning mode
+                relearns, but the arrivals are what compares the modes (#351).
         """
         _LOGGER.debug("Entering HeatingOrchestrator.reset_all_learning_data()")
 
         await self._update_cache.reset_cache(device_id)
-        if self._track_arrival is not None:
+        if self._track_arrival is not None and not keep_arrivals:
             await self._track_arrival.reset()
 
         _LOGGER.debug("Exiting HeatingOrchestrator.reset_all_learning_data()")

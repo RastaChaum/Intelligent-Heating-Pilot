@@ -74,6 +74,11 @@ DETECT_SCHEMA: dict[Any, Any] = {
     vol.Required("end_time"): cv.datetime,
     vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
 }
+SET_LEARNING_MODE_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/set_learning_mode",
+    vol.Required(ENTRY_ID): str,
+    vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
+}
 
 
 def _entry_schema(command: str) -> dict[Any, Any]:
@@ -96,6 +101,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_set_cycles_excluded,
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
+        ws_set_learning_mode,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -210,12 +216,16 @@ async def ws_get_preheats(
     records = await insights.get_preheat_records()
     outcomes = await insights.get_preheat_outcomes()
     confidence = await insights.get_prediction_confidence()
+    by_mode = await insights.get_confidence_by_mode()
     connection.send_result(
         msg["id"],
         {
             "preheats": [serialize_preheat(r) for r in records],
             "outcomes": [serialize_outcome(o) for o in outcomes],
             "confidence": serialize_confidence(confidence),
+            "confidence_by_mode": {
+                mode.value: serialize_confidence(value) for mode, value in by_mode.items()
+            },
         },
     )
 
@@ -277,6 +287,27 @@ async def ws_detect_cycles(
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
     connection.send_result(msg["id"], serialize_comparison(comparison))
+
+
+@websocket_api.websocket_command(SET_LEARNING_MODE_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_coordinator
+async def ws_set_learning_mode(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: HeatingApplication,
+) -> None:
+    """Learn from another cycle detection mode, relearning from the recorder (#351)."""
+    try:
+        changed = await coordinator.async_set_learning_mode(CycleDetectionMode(msg["mode"]))
+    except (RuntimeError, ValueError) as err:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"changed": changed, "learning_mode": coordinator.learning_mode.value}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -475,6 +506,7 @@ def serialize_outcome(outcome: PreheatOutcome) -> dict[str, Any]:
         "within_tolerance": outcome.within_tolerance,
         "counts": outcome.counts,
         "exclusion_reason": outcome.exclusion.value if outcome.exclusion else None,
+        "learning_mode": outcome.learning_mode.value,
     }
 
 

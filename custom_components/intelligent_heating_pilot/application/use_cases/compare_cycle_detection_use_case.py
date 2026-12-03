@@ -83,7 +83,7 @@ class CompareCycleDetectionUseCase:
         device_id: str,
         read_history: HistoryReader,
         detectors: Mapping[CycleDetectionMode, IHeatingCycleService],
-        learning_mode: CycleDetectionMode,
+        learning_mode: Callable[[], CycleDetectionMode],
         contextual_lhs_calculator: ContextualLHSCalculatorService,
         exclusion_storage: ICycleExclusionStorage,
     ) -> None:
@@ -93,7 +93,7 @@ class CompareCycleDetectionUseCase:
             device_id: Identifier the cycles and exclusions belong to.
             read_history: Reads the device's history of a period from the recorder.
             detectors: The detection modes that can be compared, by mode.
-            learning_mode: The mode IHP learns from.
+            learning_mode: The mode IHP learns from now; it can change at run time.
             contextual_lhs_calculator: Files cycles under the hour learning uses.
             exclusion_storage: The user's exclusions, applied to the learning mode.
         """
@@ -112,7 +112,7 @@ class CompareCycleDetectionUseCase:
     @property
     def learning_mode(self) -> CycleDetectionMode:
         """The mode IHP learns from."""
-        return self._learning_mode
+        return self._learning_mode()
 
     async def compare(
         self, start_time: datetime, end_time: datetime, mode: CycleDetectionMode
@@ -143,7 +143,7 @@ class CompareCycleDetectionUseCase:
             start_time=start_time,
             end_time=end_time,
             mode=mode,
-            learning_mode=self._learning_mode,
+            learning_mode=self.learning_mode,
             cycles=tuple(self._insight(cycle) for cycle in detected[mode]),
             summaries=tuple(_summary(candidate, detected[candidate]) for candidate in self.modes),
         )
@@ -171,7 +171,7 @@ class CompareCycleDetectionUseCase:
         except ValueError as err:
             _LOGGER.debug("No %s cycle for %s: %s", mode.value, self._device_id, err)
             return []
-        if mode is self._learning_mode:
+        if mode is self.learning_mode:
             cycles = apply_exclusions(
                 cycles, await self._exclusion_storage.get_exclusions(self._device_id)
             )

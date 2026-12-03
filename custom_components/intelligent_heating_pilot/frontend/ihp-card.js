@@ -17,6 +17,7 @@ import {
   listInstances,
   resetLearning,
   setCyclesExcluded,
+  setLearningMode,
 } from "./ihp-api.js";
 import {
   CURVE_HEIGHT,
@@ -350,6 +351,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
           slopes,
           preheats: preheats.preheats,
           outcomes: preheats.outcomes || [],
+          confidenceByMode: preheats.confidence_by_mode || {},
         });
         if (!history || history.key === this._periodKey()) this._data.history = history;
         if (this._source !== "stored") this._loadDetection({ quiet: true });
@@ -476,6 +478,8 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       "exclude-outdated": () => this._excludeOutdated(),
       "include-outdated": () => this._includeOutdated(),
       reset: () => this._askReset(),
+      "learn-mode": () => this._askLearningMode(target.dataset.mode),
+      "confirm-learn-mode": () => this._chooseLearningMode(target.dataset.mode),
       "confirm-reset": () => this._reset(),
     };
     handlers[action]?.();
@@ -617,6 +621,30 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         <button class="action danger primary" data-action="confirm-reset">${esc(t("reset.confirm"))}</button>
       </div>`;
     this._confirm.showModal();
+  }
+
+  /** Ask before learning from another mode: what was learned is learned again (#351). */
+  _askLearningMode(mode) {
+    const t = this._t;
+    const name = t(`mode.${mode}`);
+    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("learn_mode.title", { mode: name }))}</h3>
+      <p>${esc(t("learn_mode.text", { mode: name }))}</p></div>
+      <div class="actions">
+        <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
+        <button class="action primary" data-action="confirm-learn-mode" data-mode="${esc(mode)}">${esc(t("learn_mode.confirm"))}</button>
+      </div>`;
+    this._confirm.showModal();
+  }
+
+  async _chooseLearningMode(mode) {
+    this._confirm.close();
+    const t = this._t;
+    await this._runAction(
+      () => setLearningMode(this._hass, this._instance.entry_id, mode),
+      ({ changed }) => (changed ? t("toast.learning_mode", { mode: t(`mode.${mode}`) }) : t("toast.nothing")),
+    );
+    this._data.detection = null;
+    this._loadDetection();
   }
 
   async _reset() {
@@ -1102,7 +1130,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     if (!detection?.modes?.length) return "";
     const buttons = cycleSources(detection)
       .map((source) => {
-        const label = source === "stored" ? t("source.stored") : t(`mode.${source}`);
+        const label =
+          source === "stored"
+            ? t("source.stored_mode", { mode: t(`mode.${detection.learning_mode}`) })
+            : t(`mode.${source}`);
         const title = source === "stored" ? t("source.stored_title") : t(`mode.${source}_title`);
         return `<button data-action="source" data-source="${esc(source)}" aria-pressed="${source === this._source}" title="${esc(title)}">${esc(label)}</button>`;
       })
@@ -1114,11 +1145,14 @@ class IntelligentHeatingPilotCard extends HTMLElement {
   _renderComparison(data) {
     const t = this._t;
     const lang = this._lang;
-    const rows = comparisonRows(data.summaries, data.learning_mode);
+    const rows = comparisonRows(data.summaries, data.learning_mode, this._data.confidenceByMode);
     if (!rows.length) return "";
-    const head = ["compare.mode", "compare.detected", "compare.used", "compare.slope", "compare.dead_time"]
-      .map((key, index) => `<th class="${index ? "num" : ""}">${esc(t(key))}</th>`)
+    const admin = this._isAdmin;
+    const columns = ["compare.mode", "compare.detected", "compare.used", "compare.slope", "compare.dead_time", "compare.arrivals", "compare.arrival_error"];
+    const head = [...columns, ...(admin ? [""] : [])]
+      .map((key, index) => `<th class="${index ? "num" : ""}">${key ? esc(t(key)) : ""}</th>`)
       .join("");
+    const disabled = this._busy ? " disabled" : "";
     const body = rows
       .map((row) => {
         const learning = row.learning ? ` <span class="badge">${esc(t("compare.learning"))}</span>` : "";
@@ -1131,7 +1165,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
           <td class="num">${row.total}</td>
           <td class="num">${row.used}</td>
           <td class="num">${esc(fmtSlope(row.median_slope, lang))}</td>
-          <td class="num">${esc(fmtDuration(row.median_dead_time_minutes))}</td></tr>`;
+          <td class="num">${esc(fmtDuration(row.median_dead_time_minutes))}</td>
+          <td class="num" title="${esc(t("compare.arrivals_title"))}">${row.arrivals ? esc(t("compare.arrivals_value", { count: row.arrivals.preheats_count, confidence: fmtPercent(row.arrivals.confidence === null ? null : row.arrivals.confidence * 100, lang) })) : "–"}</td>
+          <td class="num" title="${esc(t("compare.arrival_error_title"))}">${esc(fmtDuration(row.arrivals?.median_error_minutes))}</td>
+          ${admin ? `<td class="num">${row.learning ? "" : `<button class="link" data-action="learn-mode" data-mode="${esc(row.mode)}"${disabled}>${esc(t("compare.learn"))}</button>`}</td>` : ""}</tr>`;
       })
       .join("");
     return `<div class="comparison"><div class="muted small">${esc(t("compare.title", { period: this._periodLabel(this._period()) }))}</div>

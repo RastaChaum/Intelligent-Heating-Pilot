@@ -13,6 +13,10 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...domain.interfaces.preheat_arrival_store_interface import IPreheatArrivalStore
+from ...domain.value_objects.cycle_detection_mode import (
+    DEFAULT_LEARNING_DETECTION_MODE,
+    CycleDetectionMode,
+)
 from ...domain.value_objects.preheat_arrival import (
     ArrivalExclusionReason,
     ArrivalObservation,
@@ -109,6 +113,7 @@ class HAPreheatArrivalStorage(BaseHAStorageAdapter[dict[str, Any]], IPreheatArri
                 [self._serialize_datetime(r.time), r.temperature] for r in observation.readings
             ],
             "exclusion": observation.exclusion.value if observation.exclusion else None,
+            "learning_mode": observation.learning_mode.value,
         }
 
     def _observation_from(self, raw: dict[str, Any]) -> ArrivalObservation:
@@ -124,6 +129,7 @@ class HAPreheatArrivalStorage(BaseHAStorageAdapter[dict[str, Any]], IPreheatArri
                 for time, temperature in raw.get("readings") or []
             ),
             exclusion=_exclusion(raw.get("exclusion")),
+            learning_mode=_learning_mode(raw.get("learning_mode")),
         )
 
     def _outcome_to(self, outcome: PreheatOutcome) -> dict[str, Any]:
@@ -139,6 +145,7 @@ class HAPreheatArrivalStorage(BaseHAStorageAdapter[dict[str, Any]], IPreheatArri
             "slope": outcome.slope,
             "tolerance_minutes": outcome.tolerance_minutes,
             "exclusion": outcome.exclusion.value if outcome.exclusion else None,
+            "learning_mode": outcome.learning_mode.value,
         }
 
     def _outcome_from(self, raw: dict[str, Any]) -> PreheatOutcome:
@@ -154,6 +161,7 @@ class HAPreheatArrivalStorage(BaseHAStorageAdapter[dict[str, Any]], IPreheatArri
             slope=_optional_float(raw.get("slope")),
             tolerance_minutes=float(raw["tolerance_minutes"]),
             exclusion=_exclusion(raw.get("exclusion")),
+            learning_mode=_learning_mode(raw.get("learning_mode")),
         )
 
 
@@ -163,3 +171,11 @@ def _optional_float(value: Any) -> float | None:
 
 def _exclusion(value: Any) -> ArrivalExclusionReason | None:
     return ArrivalExclusionReason(value) if value is not None else None
+
+
+def _learning_mode(value: Any) -> CycleDetectionMode:
+    """The mode a preheat was driven under; before modes could be chosen, the thresholds."""
+    try:
+        return CycleDetectionMode(value)
+    except ValueError:
+        return DEFAULT_LEARNING_DETECTION_MODE

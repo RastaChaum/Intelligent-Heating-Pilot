@@ -24,6 +24,7 @@ from ...domain.services.learning_cycle_filter import (
     learning_verdict,
 )
 from ...domain.value_objects.contextual_lhs_by_hour import HOURS_PER_DAY
+from ...domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ...domain.value_objects.cycle_exclusion import CycleExclusion, CycleExclusionReason
 from ...domain.value_objects.heating import HeatingCycle
 from ...domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
@@ -240,3 +241,9 @@ class LearningInsightsUseCase:
         if self._arrival_tracker is None:
             return None
         return await self._arrival_tracker.get_confidence()
+
+    async def get_confidence_by_mode(self) -> dict[CycleDetectionMode, PredictionConfidence]:
+        """Return the confidence of the preheats driven under each learning mode (#351)."""
+        if self._arrival_tracker is None:
+            return {}
+        return await self._arrival_tracker.get_confidence_by_mode()

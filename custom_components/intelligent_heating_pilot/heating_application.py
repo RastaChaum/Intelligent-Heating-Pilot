@@ -21,6 +21,7 @@ from .application.orchestrator import HeatingOrchestrator
 from .application.slot_sources import CombinedTimeslotReader
 from .application.use_cases import (
     CalculateAnticipationUseCase,
+    ChooseLearningModeUseCase,
     CompareCycleDetectionUseCase,
     ControlPreheatingUseCase,
     LearningInsightsUseCase,
@@ -44,9 +45,10 @@ from .domain.services.contextual_hour import contextual_hour
 from .domain.services.preheat_session_policy import PreheatSessionPolicy
 from .domain.services.rise_cycle_extraction_service import RiseCycleExtractionService
 from .domain.services.rise_identification_service import RiseIdentificationService
+from .domain.services.switchable_cycle_detector import SwitchableCycleDetector
 from .domain.value_objects import SchedulerKind
 from .domain.value_objects.cycle_detection_mode import (
-    LEARNING_DETECTION_MODE,
+    DEFAULT_LEARNING_DETECTION_MODE,
     CycleDetectionMode,
 )
 from .infrastructure.adapters import (
@@ -66,6 +68,7 @@ from .infrastructure.adapters import (
 )
 from .infrastructure.adapters.climate_scheduler_reader import HAClimateSchedulerReader
 from .infrastructure.adapters.cycle_exclusion_storage import HACycleExclusionStorage
+from .infrastructure.adapters.learning_mode_storage import HALearningModeStorage
 from .infrastructure.adapters.native_schedule_reader import (
     HANativeScheduleReader,
     NativeScheduleSettings,
@@ -159,6 +162,9 @@ class HeatingApplication:
         # What the Lovelace card reads and changes (#329)
         self._learning_insights: LearningInsightsUseCase | None = None
         self._cycle_detection: CompareCycleDetectionUseCase | None = None
+        # The detection mode learning uses, and the user's choice of it (#351)
+        self._cycle_detector: SwitchableCycleDetector | None = None
+        self._learning_mode_choice: ChooseLearningModeUseCase | None = None
         self._cycle_exclusions: ManageCycleExclusionsUseCase | None = None
 
         # Lifecycle managers
@@ -321,6 +327,7 @@ class HeatingApplication:
             climate_reader=self._climate_data_reader,
             now=dt_util.now,
             retention_days=self._data_retention_days,
+            learning_mode=lambda: self.learning_mode,
         )
         ownership_resolver = HASchedulerOwnershipResolver(
             self.hass, wake_up_source_ids=frozenset(self._wake_up_source_ids)
@@ -361,7 +368,16 @@ class HeatingApplication:
                 RiseIdentificationService(temp_delta_threshold=self._temp_delta_threshold)
             ),
         }
-        heating_cycle_service = detectors[LEARNING_DETECTION_MODE]
+        # Learning extracts its cycles with the mode the user chose; the default until then
+        self._cycle_detector = SwitchableCycleDetector(detectors, DEFAULT_LEARNING_DETECTION_MODE)
+        self._learning_mode_choice = ChooseLearningModeUseCase(
+            device_id=self._device_id,
+            detector=self._cycle_detector,
+            store=HALearningModeStorage(self.hass, self._device_id),
+            relearn=lambda: self.async_reset_learning(keep_arrivals=True),
+        )
+        await self._learning_mode_choice.restore()
+        heating_cycle_service = self._cycle_detector
         global_lhs_calculator = GlobalLHSCalculatorService()
         contextual_lhs_calculator = ContextualLHSCalculatorService(
             local_tz=dt_util.get_default_time_zone()
@@ -401,7 +417,7 @@ class HeatingApplication:
             device_id=self._device_id,
             read_history=self._heating_cycle_manager.read_history,
             detectors=detectors,
-            learning_mode=LEARNING_DETECTION_MODE,
+            learning_mode=lambda: self.learning_mode,
             contextual_lhs_calculator=contextual_lhs_calculator,
             exclusion_storage=exclusion_storage,
         )
@@ -799,8 +815,11 @@ class HeatingApplication:
                 event_data,
             )
 
-    async def async_reset_learning(self) -> None:
+    async def async_reset_learning(self, keep_arrivals: bool = False) -> None:
         """Reset all learned data and refresh everything derived from it.
+
+        A change of learning mode relearns too, but keeps the measured preheat arrivals
+        (``keep_arrivals``): they are what compares the modes (#351).
 
         The orchestrator clears storage and the lifecycle managers' caches; the
         sensor-facing caches held here must be dropped too, otherwise sensors
@@ -816,7 +835,9 @@ class HeatingApplication:
         try:
             async with self._learning_lock:
                 try:
-                    await self._orchestrator.reset_all_learning_data(device_id=self._device_id)
+                    await self._orchestrator.reset_all_learning_data(
+                        device_id=self._device_id, keep_arrivals=keep_arrivals
+                    )
                 finally:
                     await self._refresh_after_reset()
         finally:
@@ -907,6 +928,26 @@ class HeatingApplication:
     def learning_insights(self) -> LearningInsightsUseCase | None:
         """What the instance learned and from which cycles; None until loaded (#329)."""
         return self._learning_insights
+
+    @property
+    def learning_mode(self) -> CycleDetectionMode:
+        """The cycle detection mode the device learns from (#351)."""
+        detector = self._cycle_detector
+        return detector.mode if detector is not None else DEFAULT_LEARNING_DETECTION_MODE
+
+    async def async_set_learning_mode(self, mode: CycleDetectionMode) -> bool:
+        """Learn from another cycle detection mode, relearning from the recorder (#351).
+
+        Returns:
+            True if the mode changed; False if the device already learned from it.
+
+        Raises:
+            RuntimeError: If the device is not loaded.
+            ValueError: If the mode cannot be detected on this device.
+        """
+        if self._learning_mode_choice is None:
+            raise RuntimeError("The device is not loaded")
+        return await self._learning_mode_choice.choose(mode)
 
     @property
     def cycle_detection(self) -> CompareCycleDetectionUseCase | None:
