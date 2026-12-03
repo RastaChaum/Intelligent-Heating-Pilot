@@ -10,7 +10,7 @@ review_status: approved
 
 # Feature Specification: Identify Heating Cycles From the Temperature Response
 
-**Feature Branch**: `ccr-c17d5884-wpbyt8`
+**Feature Branch**: `feature/issue-351-cycle-detection-modes`
 **Created**: 2026-12-02
 **Status**: Implemented (detection modes compared in the card; learning unchanged)
 **Input**: GitHub issue #351 — "Detect heating cycles from the temperature response: anchor on the
