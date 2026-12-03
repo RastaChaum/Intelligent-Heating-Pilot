@@ -33,6 +33,14 @@ class TestResampleHold:
 
         assert resample_hold(readings, START, START + timedelta(minutes=2)) == [18.5] * 3
 
+    def test_leaves_out_the_skipped_intervals(self) -> None:
+        readings = [(START, 19.0), (START + timedelta(minutes=3), 19.1)]
+        skipped = [(START + timedelta(minutes=1), START + timedelta(minutes=3))]
+
+        values = resample_hold(readings, START, START + timedelta(minutes=4), skipped=skipped)
+
+        assert values == [19.0, 19.1, 19.1]
+
     def test_is_none_without_a_reading_at_or_before_the_anchor(self) -> None:
         readings = [(START + timedelta(minutes=1), 19.0)]
 

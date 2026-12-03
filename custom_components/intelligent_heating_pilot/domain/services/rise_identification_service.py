@@ -20,7 +20,7 @@ from ..value_objects.historical_data import (
     HistoricalDataSet,
     HistoricalMeasurement,
 )
-from .heating_state import has_disturbance_preset
+from .heating_state import has_disturbance_preset, is_load_shedding
 from .rise_fit import fit_rise, resample_hold
 from .rise_learnability import fit_verdict, flag_implausible_slopes
 from .rise_segmenter import Reading, RiseSegmenter, float_readings
@@ -76,15 +76,13 @@ class RiseIdentificationService(ICycleIdentifier):
         states: list[HistoricalMeasurement],
     ) -> HeatingRise:
         """Fit one segment and give it its verdict."""
-        values = resample_hold(indoors, segment.anchor_time, segment.end_time)
+        values = resample_hold(
+            indoors, segment.anchor_time, segment.end_time, skipped=segment.sheddings
+        )
         fit = fit_rise(values) if values else None
         after_anchor = bisect.bisect_right(indoor_times, segment.anchor_time)
         up_to_end = bisect.bisect_right(indoor_times, segment.end_time)
-        disturbed = any(
-            segment.anchor_time <= state.timestamp <= segment.end_time
-            and has_disturbance_preset(state)
-            for state in states
-        )
+        disturbed = any(_disturbs(segment, state) for state in states)
         verdict = RiseVerdict.DISTURBED if disturbed else fit_verdict(fit, up_to_end - after_anchor)
         return HeatingRise(
             device_id=device_id,
@@ -96,3 +94,19 @@ class RiseIdentificationService(ICycleIdentifier):
             disturbed=disturbed,
             verdict=verdict,
         )
+
+
+def _disturbs(segment: RiseSegment, state: HistoricalMeasurement) -> bool:
+    """Whether a heating state record disturbs the rise.
+
+    Safety mode always does. A load shedding does unless it was bridged: a long one ends the
+    rise where it started, so its first record, at the end of the rise, disturbs it.
+    """
+    if not segment.anchor_time <= state.timestamp <= segment.end_time:
+        return False
+    if not has_disturbance_preset(state):
+        return False
+    return not (
+        is_load_shedding(state)
+        and any(start <= state.timestamp < end for start, end in segment.sheddings)
+    )

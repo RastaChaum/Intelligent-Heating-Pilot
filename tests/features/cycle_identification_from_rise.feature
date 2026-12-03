@@ -19,6 +19,16 @@ Feature: Heating rises are identified from the temperature response of the room
     And the rise is learnable
     But the current extraction does not learn from that morning
 
+  Scenario: A short load shedding during a preheat does not lose the preheat
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And the thermostat sheds its load for 12 minutes at 07:00, the room not warming meanwhile
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And the rise is learnable
+
   Scenario: A rise with no heating demand is not a cycle
     Given a room at 20.0 °C whose thermostat targets 20.0 °C and stays idle
     And the sun warms the room by 1.5 °C over 3 hours from 11:00

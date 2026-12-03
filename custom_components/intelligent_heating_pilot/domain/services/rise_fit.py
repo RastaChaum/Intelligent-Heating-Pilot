@@ -46,20 +46,25 @@ def resample_hold(
     start: datetime,
     end: datetime,
     step_minutes: float = RISE_RESAMPLE_STEP_MINUTES,
+    skipped: Sequence[tuple[datetime, datetime]] = (),
 ) -> list[float] | None:
     """Resample readings on a regular grid from start to end, last value held.
 
     A sensor only reports when its value changes: between two readings the room is at the
     last one. Resampling gives every minute the same weight, however often the sensor reports.
+    Grid points within a skipped interval (a bridged load shedding, when the thermostat did
+    not heat) are left out, so consecutive values are one step of heating time apart.
 
     Args:
         readings: (time, °C) pairs sorted by time.
         start: First grid point, the anchor of the rise.
         end: Last grid point at most.
         step_minutes: Grid step.
+        skipped: Intervals, each from its start (included) to its end (excluded), to leave
+            out.
 
     Returns:
-        One value per grid point, or None when no reading is at or before ``start``: the
+        One value per grid point kept, or None when no reading is at or before ``start``: the
         level the rise starts from is then unknown.
     """
     times = [timestamp for timestamp, _ in readings]
@@ -69,7 +74,10 @@ def resample_hold(
     count = int((end - start) / step) + 1
     values: list[float] = []
     for index in range(count):
-        position = bisect.bisect_right(times, start + index * step) - 1
+        moment = start + index * step
+        if any(first <= moment < last for first, last in skipped):
+            continue
+        position = bisect.bisect_right(times, moment) - 1
         values.append(readings[position][1])
     return values
 

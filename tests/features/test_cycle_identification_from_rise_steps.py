@@ -102,12 +102,40 @@ def given_outlier(rise_context: dict[str, Any], outlier: float, clock: str, temp
 
 @given(
     parsers.parse(
+        "the thermostat sheds its load for {minutes:d} minutes at {clock}, "
+        "the room not warming meanwhile"
+    )
+)
+def given_load_shedding(rise_context: dict[str, Any], minutes: int, clock: str) -> None:
+    start = _minute(clock)
+    history = rise_context["history"]
+    history.without_states(start, start + minutes)
+    history.state(start, action="idle", preset="power").target(start, 7.0)
+    history.state(start + minutes, action="heating", preset="comfort")
+    history.target(start + minutes, rise_context["target"])
+    rise_context["shedding"] = (start, minutes)
+
+
+@given(
+    parsers.parse(
         "the room stays at {temp:g} °C until {clock}, then warms by {slope:g} °C per hour"
     )
 )
 def given_rise(rise_context: dict[str, Any], temp: float, clock: str, slope: float) -> None:
     curve = ramp(temp, _minute(clock), slope)
+    if "shedding" in rise_context:
+        curve = _paused(curve, *rise_context["shedding"])
     rise_context["history"].indoor_curve(int(_minute("05:33")), int(_minute("09:30")), curve)
+
+
+def _paused(curve: Any, start: float, minutes: float) -> Any:
+    """The same curve, the room not warming during a shedding of minutes from start."""
+
+    def temperature_at(minute: float) -> float:
+        lost = min(max(minute - start, 0.0), minutes)
+        return curve(minute - lost)
+
+    return temperature_at
 
 
 @given(parsers.parse("a room at {temp:g} °C whose thermostat targets {target:g} °C and stays idle"))

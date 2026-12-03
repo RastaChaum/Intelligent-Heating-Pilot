@@ -21,12 +21,16 @@ class RiseEnd(Enum):
     TARGET_REACHED = "target_reached"
     SETPOINT_LOWERED = "setpoint_lowered"
     MODE_OFF = "mode_off"
+    LOAD_SHEDDING = "load_shedding"
     HORIZON = "horizon"
     DATA_END = "data_end"
 
 
 # Ends that interrupt the demand before the room reached its target
-ABORTING_ENDS = frozenset({RiseEnd.SETPOINT_LOWERED, RiseEnd.MODE_OFF})
+ABORTING_ENDS = frozenset({RiseEnd.SETPOINT_LOWERED, RiseEnd.MODE_OFF, RiseEnd.LOAD_SHEDDING})
+
+# A period during which the thermostat was not heating, from its start to its end
+Interval = tuple[datetime, datetime]
 
 
 class RiseVerdict(Enum):
@@ -48,6 +52,8 @@ class RiseSegment:
         end_time: When the rise stopped being followed.
         end_reason: Why it stopped.
         target_temp: Target of the demand, raised by any setpoint step during the rise.
+        sheddings: Load sheddings bridged within the rise, in time order. The thermostat did
+            not heat during them, so they are left out of the heating time.
     """
 
     anchor_time: datetime
@@ -55,6 +61,21 @@ class RiseSegment:
     end_time: datetime
     end_reason: RiseEnd
     target_temp: float
+    sheddings: tuple[Interval, ...] = ()
+
+    def wall_time(self, heating_minutes: float) -> datetime:
+        """The time at which the given heating minutes after the anchor have elapsed.
+
+        Heating time stops during the bridged sheddings: a hinge fitted 30 heating minutes
+        after the anchor, with a 10-minute shedding before it, is 40 minutes after it.
+        """
+        elapsed, remaining = self.anchor_time, timedelta(minutes=heating_minutes)
+        for start, end in self.sheddings:
+            if elapsed + remaining <= start:
+                break
+            remaining -= start - elapsed
+            elapsed = end
+        return elapsed + remaining
 
 
 @dataclass(frozen=True)
@@ -66,7 +87,8 @@ class RiseFit:
     optional flat plateau where the room settles below its target.
 
     Attributes:
-        dead_time_minutes: From the anchor to the hinge, where the room starts warming.
+        dead_time_minutes: Heating minutes from the anchor to the hinge, where the room starts
+            warming. Bridged load sheddings are not counted (see ``RiseSegment.wall_time``).
         slope_per_hour: Slope of the ramp, in °C/h: the heating slope.
         pre_slope_per_hour: Slope of the first piece, in °C/h (0 or negative).
         plateau_minutes: From the anchor to the start of the plateau, if one was fitted.
@@ -110,7 +132,8 @@ class HeatingRise:
         end_temp: Indoor temperature at the end.
         readings: Number of indoor readings after the anchor, up to the end.
         fit: The fitted model, or None when the rise could not be fitted.
-        disturbed: Whether VTherm recorded a load shedding or safety preset during the rise.
+        disturbed: Whether VTherm recorded safety mode, or a load shedding too long to be
+            bridged, during the rise.
         verdict: Whether the rise can be learned from.
     """
 
@@ -148,11 +171,11 @@ class HeatingRise:
         """Where the fit puts the hinge: the end of the dead time."""
         if self.fit is None:
             return None
-        return self.anchor_time + timedelta(minutes=self.fit.dead_time_minutes)
+        return self.segment.wall_time(self.fit.dead_time_minutes)
 
     @property
     def plateau_start_time(self) -> datetime | None:
         """Where the fit puts the start of the plateau, if any."""
         if self.fit is None or self.fit.plateau_minutes is None:
             return None
-        return self.anchor_time + timedelta(minutes=self.fit.plateau_minutes)
+        return self.segment.wall_time(self.fit.plateau_minutes)

@@ -91,8 +91,14 @@ shadow logs of real installations.
   input. In shadow mode it is the median slope of the learnable rises of the same extraction
   period, when there are at least `RISE_PLAUSIBILITY_MIN_REFERENCES` (3); otherwise the check is
   skipped. The switch will pass the device's learned slope instead.
-- Q: Is a short load shedding still bridged? → A: Not in the identifier: any disturbance preset
-  during the rise makes it *disturbed*. The shadow logs will show whether bridging is still needed.
+- Q: Is a short load shedding still bridged? → A: Yes (session 2026-12-03: load shedding is
+  frequent and lasts up to about 15 minutes). While VTherm records its `power` preset, its target
+  drop and mode change do not end the rise, and the end of a shedding is never an anchor. A
+  shedding that ends within `RISE_MAX_BRIDGED_SHEDDING_MINUTES` (15) is recorded on the segment
+  and left out of the heating time: the grid points it covers are skipped before the fit, so dead
+  time and slope are in heating minutes (`RiseSegment.wall_time` maps them back to the clock). A
+  longer one ends the rise where it started (`load_shedding`, aborted and disturbed). Safety mode
+  always disturbs the rise.
 - Q: What does the shadow mode log? → A: Per extraction period, one INFO line comparing counts
   (rises and learnable rises vs. cycles and learnable cycles). At DEBUG, each rise (anchor, end,
   dead time, slope, plateau, RMSE, R², readings, verdict) with the current cycles it overlaps
@@ -151,7 +157,9 @@ detection rejects because of one outlier reading.
 - 0.2 °C-step sensor in a room warming at 0.2 °C/h: slope recovered within 0.05 °C/h.
 - Flat or noise-only rise: not identifiable.
 - Slope four times the reference: implausible slope.
-- Load shedding during the rise: disturbed.
+- Load shedding of 12 minutes during the rise, target dropped meanwhile: one rise, the shedding
+  left out of the heating time, slope recovered.
+- Load shedding of 40 minutes: the rise ends where it started, disturbed.
 - Two setpoint steps 30 minutes apart: one rise, with the second target.
 - TPI flapping (`hvac_action` off for 8 minutes) at its target: no anchor.
 - Setpoint lowered during the rise: rise ended there, aborted, still fitted.
@@ -203,7 +211,7 @@ detection rejects because of one outlier reading.
 - **HeatingRise**: a demand-anchored rise and its identification.
 - **RiseFit**: the fitted model and its quality.
 - **AnchorKind** (`setpoint_step_up`, `heating_mode_on`, `heating_resumed`), **RiseEnd**
-  (`target_reached`, `setpoint_lowered`, `mode_off`, `horizon`, `data_end`), **RiseVerdict**
+  (`target_reached`, `setpoint_lowered`, `mode_off`, `load_shedding`, `horizon`, `data_end`), **RiseVerdict**
   (`learnable`, `disturbed`, `not_identifiable`, `implausible_slope`).
 
 ## Success Criteria *(mandatory)*

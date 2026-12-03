@@ -303,6 +303,15 @@ class ClimateHistoryBuilder:
         )
         return self
 
+    def without_states(self, first: float, last: float) -> ClimateHistoryBuilder:
+        """Drop the heating states recorded from minute first to minute last, both included."""
+        self._states = [
+            state
+            for state in self._states
+            if not self.at(first) <= state.timestamp <= self.at(last)
+        ]
+        return self
+
     def target(self, minute: float, value: float) -> ClimateHistoryBuilder:
         """Record a target temperature."""
         self._targets.append(HistoricalMeasurement(self.at(minute), value, {}, self._entity_id))

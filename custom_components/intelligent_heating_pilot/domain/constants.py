@@ -60,6 +60,9 @@ RISE_ANCHOR_MIN_IDLE_MINUTES = 30
 RISE_TARGET_HOLD_MINUTES = 5
 # A rise that never reaches its target is followed this long after its anchor at most.
 RISE_HORIZON_MINUTES = MAX_ANTICIPATION_TIME
+# A load shedding is frequent and short: one ending within this delay is bridged, the rise goes
+# on and the shedding is left out of its heating time. A longer one ends the rise as disturbed.
+RISE_MAX_BRIDGED_SHEDDING_MINUTES = 15
 # Readings are resampled on this grid, last value held, before the fit.
 RISE_RESAMPLE_STEP_MINUTES = 1
 # Hinges are first searched on this coarser grid, then refined to the resampling step.

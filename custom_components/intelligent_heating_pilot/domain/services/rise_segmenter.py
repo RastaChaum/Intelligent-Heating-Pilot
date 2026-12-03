@@ -13,12 +13,17 @@ for, and the dead time is measured from that moment. A rise is anchored on:
 A temperature rise with no demand behind it (sun, shower) is therefore not a rise. From its
 anchor a rise is followed until the room holds its target, the demand is interrupted (setpoint
 lowered, mode off), the horizon or the end of the data.
+
+A load shedding is frequent and short: VTherm stops heating, and often lowers its target, for a
+few minutes. One that ends within ``RISE_MAX_BRIDGED_SHEDDING_MINUTES`` is bridged: the rise goes
+on and the shedding is recorded, so the fit can leave it out of the heating time. A longer one
+ends the rise where it started, as disturbed. The end of a shedding is never an anchor.
 """
 
 from __future__ import annotations
 
 import bisect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from ..constants import (
@@ -26,6 +31,7 @@ from ..constants import (
     REGULATION_MAX_START_GAP_C,
     RISE_ANCHOR_MIN_IDLE_MINUTES,
     RISE_HORIZON_MINUTES,
+    RISE_MAX_BRIDGED_SHEDDING_MINUTES,
     RISE_TARGET_HOLD_MINUTES,
     TEMP_FLOAT_TOLERANCE_C,
 )
@@ -35,7 +41,7 @@ from ..value_objects.historical_data import (
     HistoricalDataSet,
     HistoricalMeasurement,
 )
-from .heating_state import is_heating_active, is_mode_on
+from .heating_state import is_heating_active, is_load_shedding, is_mode_on
 
 Reading = tuple[datetime, float]
 
@@ -62,10 +68,18 @@ class _ControlState:
     idle_since: datetime | None = None
     target: float | None = None
     indoor: float | None = None
+    shedding_since: datetime | None = None
 
     def snapshot(self) -> _ControlState:
         """A copy, to compare the state before and after a timestamp's records."""
-        return _ControlState(self.mode_on, self.active, self.idle_since, self.target, self.indoor)
+        return _ControlState(
+            self.mode_on,
+            self.active,
+            self.idle_since,
+            self.target,
+            self.indoor,
+            self.shedding_since,
+        )
 
     def apply_heating_state(self, measurement: HistoricalMeasurement) -> None:
         """Record a heating state, and since when heating has been idle."""
@@ -76,6 +90,10 @@ class _ControlState:
             self.idle_since = measurement.timestamp
         self.mode_on = is_mode_on(measurement)
         self.active = active
+        if not is_load_shedding(measurement):
+            self.shedding_since = None
+        elif self.shedding_since is None:
+            self.shedding_since = measurement.timestamp
 
     @property
     def gap(self) -> float | None:
@@ -92,10 +110,18 @@ class _OpenRise:
     anchor_time: datetime
     anchor_kind: AnchorKind
     target: float
+    sheddings: list[tuple[datetime, datetime]] = field(default_factory=list)
 
     def close(self, end_time: datetime, reason: RiseEnd) -> RiseSegment:
         """The segment of this rise, ended at end_time."""
-        return RiseSegment(self.anchor_time, self.anchor_kind, end_time, reason, self.target)
+        return RiseSegment(
+            self.anchor_time,
+            self.anchor_kind,
+            end_time,
+            reason,
+            self.target,
+            tuple(self.sheddings),
+        )
 
 
 class RiseSegmenter:
@@ -112,6 +138,7 @@ class RiseSegmenter:
         self._horizon = timedelta(minutes=RISE_HORIZON_MINUTES)
         self._hold = timedelta(minutes=RISE_TARGET_HOLD_MINUTES)
         self._min_idle = timedelta(minutes=RISE_ANCHOR_MIN_IDLE_MINUTES)
+        self._max_shedding = timedelta(minutes=RISE_MAX_BRIDGED_SHEDDING_MINUTES)
 
     def segments(
         self, history: HistoricalDataSet, start_time: datetime, end_time: datetime
@@ -148,19 +175,19 @@ class RiseSegmenter:
                 )
                 open_rise = None
             if open_rise is not None:
-                ended = self._end_reason(
-                    open_rise, state, indoor_updated, indoors, indoor_times, time
+                closed = self._follow(
+                    open_rise, previous, state, indoor_updated, indoors, indoor_times, time
                 )
-                if ended is not None:
-                    segments.append(open_rise.close(time, ended))
+                if closed is not None:
+                    segments.append(closed)
                     open_rise = None
                 continue
-            if time >= start_time:
+            if time >= start_time and previous.shedding_since is None:
                 kind = self._anchor_kind(previous, state, time)
                 if kind is not None and state.target is not None:
                     open_rise = _OpenRise(time, kind, state.target)
         if open_rise is not None:
-            segments.append(self._close_at_data_end(open_rise, end_time))
+            segments.append(self._close_at_data_end(open_rise, state, end_time))
         return segments
 
     @staticmethod
@@ -198,7 +225,7 @@ class RiseSegmenter:
     ) -> AnchorKind | None:
         """The control event that starts a heating demand at this timestamp, if any."""
         gap = state.gap
-        if not state.mode_on or gap is None:
+        if not state.mode_on or gap is None or state.shedding_since is not None:
             return None
         is_demand = gap > self._threshold + TEMP_FLOAT_TOLERANCE_C
         if (
@@ -219,6 +246,29 @@ class RiseSegmenter:
         ):
             return AnchorKind.HEATING_RESUMED
         return None
+
+    def _follow(
+        self,
+        open_rise: _OpenRise,
+        previous: _ControlState,
+        state: _ControlState,
+        indoor_updated: bool,
+        indoors: list[Reading],
+        indoor_times: list[datetime],
+        time: datetime,
+    ) -> RiseSegment | None:
+        """Follow a rise through a timestamp; its segment if it ends there.
+
+        While a load shedding lasts, its target drop and mode change do not end the rise.
+        """
+        if state.shedding_since is not None:
+            if time - state.shedding_since > self._max_shedding:
+                return open_rise.close(state.shedding_since, RiseEnd.LOAD_SHEDDING)
+            return None
+        if previous.shedding_since is not None:
+            open_rise.sheddings.append((previous.shedding_since, time))
+        ended = self._end_reason(open_rise, state, indoor_updated, indoors, indoor_times, time)
+        return open_rise.close(time, ended) if ended is not None else None
 
     def _end_reason(
         self,
@@ -253,8 +303,17 @@ class RiseSegmenter:
         last = bisect.bisect_right(indoor_times, time + self._hold)
         return all(value >= reached for _, value in indoors[first:last])
 
-    def _close_at_data_end(self, open_rise: _OpenRise, end_time: datetime) -> RiseSegment:
-        """Close a rise still followed when the data ends: at its horizon if that comes first."""
+    def _close_at_data_end(
+        self, open_rise: _OpenRise, state: _ControlState, end_time: datetime
+    ) -> RiseSegment:
+        """Close a rise still followed when the data ends: at its horizon if that comes first.
+
+        A load shedding still going on at the end is bridged only if it is already short enough
+        to be; otherwise the rise ends where it started.
+        """
+        shedding = state.shedding_since
+        if shedding is not None and end_time - shedding > self._max_shedding:
+            return open_rise.close(shedding, RiseEnd.LOAD_SHEDDING)
         horizon = open_rise.anchor_time + self._horizon
         if horizon <= end_time:
             return open_rise.close(horizon, RiseEnd.HORIZON)

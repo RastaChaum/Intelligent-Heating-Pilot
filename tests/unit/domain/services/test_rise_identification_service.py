@@ -46,12 +46,31 @@ class TestRiseIdentificationService:
         assert rise.readings >= 15
         assert not rise.disturbed
 
-    async def test_a_load_shedding_during_the_rise_makes_it_disturbed(self) -> None:
+    async def test_a_short_load_shedding_is_left_out_of_the_heating_time(self) -> None:
+        """12 minutes without heating during the dead time: the room warms 12 minutes later."""
+        history = ClimateHistoryBuilder(START).state(0).target(0, 18.0).indoor(0, 18.0)
+        history.target(60, 20.0).state(61, action="heating")
+        history.state(70, action="idle", preset="power").target(70, 7.0)
+        history.state(82, action="heating", preset="comfort").target(82, 20.0)
+        history.indoor_curve(61, 400, ramp(18.0, 102, 1.0))
+
+        [rise] = await _identify(history)
+
+        assert rise.verdict is RiseVerdict.LEARNABLE
+        assert not rise.disturbed
+        assert rise.fit is not None
+        assert rise.fit.dead_time_minutes == pytest.approx(30, abs=5)
+        assert rise.fit.slope_per_hour == pytest.approx(1.0, abs=0.05)
+        assert rise.heating_phase_start_time == rise.segment.wall_time(rise.fit.dead_time_minutes)
+        assert rise.heating_phase_start_time > START + timedelta(minutes=60 + 35)
+
+    async def test_a_long_load_shedding_makes_the_rise_disturbed(self) -> None:
         history = _preheat().state(120, action="heating", preset="power")
 
         [rise] = await _identify(history)
 
         assert rise.disturbed
+        assert rise.aborted
         assert rise.verdict is RiseVerdict.DISTURBED
 
     async def test_a_room_that_does_not_warm_is_not_identifiable(self) -> None:
@@ -71,6 +90,11 @@ class TestRiseIdentificationService:
         [rise] = await _identify(_preheat(slope=2.0), reference=0.5)
 
         assert rise.verdict is RiseVerdict.IMPLAUSIBLE_SLOPE
+
+    async def test_safety_mode_makes_the_rise_disturbed(self) -> None:
+        [rise] = await _identify(_preheat().state(120, action="heating", preset="safety"))
+
+        assert rise.verdict is RiseVerdict.DISTURBED
 
     async def test_a_rise_aborted_early_is_kept_but_not_identifiable(self) -> None:
         history = _preheat().target(80, 18.0)

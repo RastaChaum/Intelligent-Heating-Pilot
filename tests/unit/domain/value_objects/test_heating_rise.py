@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -28,6 +29,21 @@ class TestRiseFit:
         assert fit.ramp_minutes == 30.0
 
 
+class TestWallTime:
+    def test_heating_time_stops_during_a_bridged_shedding(self) -> None:
+        segment = make_heating_rise(ANCHOR).segment
+        segment = replace(
+            segment, sheddings=((ANCHOR + timedelta(minutes=20), ANCHOR + timedelta(minutes=30)),)
+        )
+
+        assert segment.wall_time(10) == ANCHOR + timedelta(minutes=10)
+        assert segment.wall_time(20) == ANCHOR + timedelta(minutes=20)
+        assert segment.wall_time(30) == ANCHOR + timedelta(minutes=40)
+
+    def test_without_shedding_heating_time_is_wall_time(self) -> None:
+        assert make_heating_rise(ANCHOR).segment.wall_time(45) == ANCHOR + timedelta(minutes=45)
+
+
 class TestHeatingRise:
     def test_places_the_hinge_and_the_plateau_in_time(self) -> None:
         rise = make_heating_rise(ANCHOR, fit=make_rise_fit(plateau_minutes=100.0))
@@ -48,6 +64,7 @@ class TestHeatingRise:
         [
             (RiseEnd.SETPOINT_LOWERED, True),
             (RiseEnd.MODE_OFF, True),
+            (RiseEnd.LOAD_SHEDDING, True),
             (RiseEnd.TARGET_REACHED, False),
             (RiseEnd.HORIZON, False),
             (RiseEnd.DATA_END, False),

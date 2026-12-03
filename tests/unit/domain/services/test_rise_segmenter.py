@@ -174,6 +174,58 @@ class TestEnds:
         assert [segment.anchor_time for segment in segments] == [history.at(60), history.at(500)]
 
 
+def _shed(history: ClimateHistoryBuilder, start: int, minutes: int, target: float = 20.0):
+    """A VTherm load shedding: power preset and a lowered target, then back to heating."""
+    history.state(start, action="idle", preset="power").target(start, 7.0)
+    return history.state(start + minutes, action="heating", preset="comfort").target(
+        start + minutes, target
+    )
+
+
+class TestLoadShedding:
+    def test_a_short_shedding_is_bridged(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        _shed(history, 120, 12)
+
+        [segment] = _segments(history)
+
+        assert segment.end_reason is RiseEnd.TARGET_REACHED
+        assert segment.sheddings == ((history.at(120), history.at(132)),)
+
+    def test_a_long_shedding_ends_the_rise_where_it_started(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        _shed(history, 120, 40)
+
+        segments = _segments(history)
+
+        assert segments[0].end_reason is RiseEnd.LOAD_SHEDDING
+        assert segments[0].end_time == history.at(120)
+
+    def test_the_end_of_a_shedding_is_not_an_anchor(self) -> None:
+        history = _idle_room(temp=19.7, target=20.0)
+        _shed(history, 60, 10)
+
+        assert _segments(history) == []
+
+    def test_a_short_shedding_at_the_end_of_the_data_is_not_a_disturbance(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.state(170, action="idle", preset="power")
+
+        [segment] = _segments(history, end=START + timedelta(minutes=180))
+
+        assert segment.end_reason is RiseEnd.DATA_END
+
+    def test_a_long_shedding_at_the_end_of_the_data_ends_the_rise(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.state(150, action="idle", preset="power")
+
+        [segment] = _segments(history, end=START + timedelta(minutes=180))
+
+        assert segment.end_reason is RiseEnd.LOAD_SHEDDING
+
+
 class TestFloatReadings:
     def test_drops_values_that_are_not_numbers_and_sorts(self) -> None:
         def record(minute: int, value) -> HistoricalMeasurement:
