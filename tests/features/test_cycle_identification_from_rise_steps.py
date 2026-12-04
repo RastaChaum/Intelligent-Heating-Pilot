@@ -133,6 +133,51 @@ def given_load_shedding(rise_context: dict[str, Any], minutes: int, clock: str) 
 
 @given(
     parsers.parse(
+        "the thermostat sheds its load from {start}, until the target steps up to "
+        "{target:g} °C at {clock}"
+    )
+)
+def given_step_up_ending_shedding(
+    rise_context: dict[str, Any], start: str, target: float, clock: str
+) -> None:
+    history = rise_context["history"]
+    history.state(_minute(start), action="idle", preset="power").target(_minute(start), 15.0)
+    history.state(_minute(clock), action="heating", preset="comfort")
+    given_target_step(rise_context, target, clock)
+
+
+@given(
+    parsers.parse(
+        "a central load shedding switches the heating off for {minutes:d} minutes "
+        "every {period:d} minutes from {first} to {last}"
+    )
+)
+def given_central_shedding(
+    rise_context: dict[str, Any], minutes: int, period: int, first: str, last: str
+) -> None:
+    history = rise_context["history"]
+    start = _minute(first)
+    while start < _minute(last):
+        history.without_states(start, start + minutes)
+        history.state(start, action="off", mode="off")
+        history.state(start + minutes, action="heating")
+        start += period
+
+
+@given(
+    parsers.parse(
+        "the scheduler lowers the target to {eco:g} °C at {clock} "
+        "and raises it back {seconds:d} seconds later"
+    )
+)
+def given_setpoint_blip(rise_context: dict[str, Any], eco: float, clock: str, seconds: int) -> None:
+    minute = _minute(clock)
+    history = rise_context["history"]
+    history.target(minute, eco).target(minute + seconds / 60, rise_context["target"])
+
+
+@given(
+    parsers.parse(
         "the room stays at {temp:g} °C until {clock}, then warms by {slope:g} °C per hour"
     )
 )

@@ -63,6 +63,14 @@ RISE_HORIZON_MINUTES = MAX_ANTICIPATION_TIME
 # A load shedding is frequent and short: one ending within this delay is bridged, the rise goes
 # on and the shedding is left out of its heating time. A longer one ends the rise as disturbed.
 RISE_MAX_BRIDGED_SHEDDING_MINUTES = 15
+# A central load shedding often switches the heating mode off for a few minutes, many times
+# during a preheat. An off ending within this delay is bridged: the rise goes on, in clock time
+# since such offs recur during preheats, and heating back on is not a new demand. A longer off
+# (window open, heating switched off) ends the rise where it started.
+RISE_MAX_BRIDGED_OFF_MINUTES = 15
+# A setpoint lowered and raised back within this delay (a scheduler applying two slots in a row)
+# does not end the rise; one lowered for longer ends it when it was lowered.
+RISE_SETPOINT_DROP_DEBOUNCE_MINUTES = 2
 # Readings are resampled on this grid, last value held, before the fit.
 RISE_RESAMPLE_STEP_MINUTES = 1
 # Hinges are first searched on this coarser grid, then refined to the resampling step.
