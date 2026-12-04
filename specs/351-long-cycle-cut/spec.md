@@ -10,11 +10,11 @@ review_status: approved
 
 # Feature Specification: A Cycle Longer Than the Maximum Duration Is Cut, Not Discarded
 
-**Feature Branch**: `fix/long-cycles-discarded`
+**Feature Branch**: `fix/issue-351-long-cycles-cut`
 **Created**: 2026-12-04
 **Status**: Approved
 **Input**: Field analysis of 8 rooms over one week (27/11 → 04/12), cycle detection replayed
-with the domain code of v0.9.0-rc4. GitHub issue to be opened.
+with the domain code of v0.9.0-rc4, while comparing the cycle detection modes of #351.
 
 ## Context
 
