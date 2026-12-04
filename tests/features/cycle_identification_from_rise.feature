@@ -29,6 +29,36 @@ Feature: Heating rises are identified from the temperature response of the room
     And the rise has a heating slope of 0.33 °C/h, within 0.03 °C/h
     And the rise is learnable
 
+  Scenario: A preheat switched off again and again by a central load shedding is one rise
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And a central load shedding switches the heating off for 5 minutes every 10 minutes from 06:40 to 07:40
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise ends when the room reaches its target
+    And the rise has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And the rise is learnable
+
+  Scenario: A scheduler lowering the target for a few seconds does not split the preheat
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And the scheduler lowers the target to 18.0 °C at 07:30 and raises it back 35 seconds later
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise ends when the room reaches its target
+    And the rise is learnable
+
+  Scenario: A comfort slot applied during a load shedding anchors the rise when it is lifted
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the thermostat sheds its load from 05:27, until the target steps up to 20.0 °C at 05:28
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When IHP identifies the heating rises
+    Then there is 1 rise, anchored at 05:28 on a setpoint step up
+    And the rise ends when the room reaches its target
+    And the rise is learnable
+
   Scenario: A rise with no heating demand is not a cycle
     Given a room at 20.0 °C whose thermostat targets 20.0 °C and stays idle
     And the sun warms the room by 1.5 °C over 3 hours from 11:00

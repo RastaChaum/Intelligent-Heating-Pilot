@@ -203,11 +203,31 @@ class TestLoadShedding:
         assert segments[0].end_reason is RiseEnd.LOAD_SHEDDING
         assert segments[0].end_time == history.at(120)
 
+    def test_a_long_shedding_with_no_record_during_it_ends_the_rise(self) -> None:
+        """Measured when it ends: no reading or state needs to come while it lasts."""
+        history = _idle_room().target(60, 20.0)
+        _shed(history, 120, 40)
+
+        segments = _segments(history)
+
+        assert segments[0].end_reason is RiseEnd.LOAD_SHEDDING
+        assert segments[0].end_time == history.at(120)
+
     def test_the_end_of_a_shedding_is_not_an_anchor(self) -> None:
         history = _idle_room(temp=19.7, target=20.0)
         _shed(history, 60, 10)
 
         assert _segments(history) == []
+
+    def test_a_target_raised_during_a_shedding_anchors_when_it_ends(self) -> None:
+        """A comfort slot applied during a power shedding takes effect when it is lifted."""
+        history = _idle_room()
+        _shed(history, 59, 1)
+
+        [segment] = _segments(history)
+
+        assert segment.anchor_kind is AnchorKind.SETPOINT_STEP_UP
+        assert segment.anchor_time == history.at(60)
 
     def test_a_short_shedding_at_the_end_of_the_data_is_not_a_disturbance(self) -> None:
         history = _idle_room().target(60, 20.0)
@@ -224,6 +244,123 @@ class TestLoadShedding:
         [segment] = _segments(history, end=START + timedelta(minutes=180))
 
         assert segment.end_reason is RiseEnd.LOAD_SHEDDING
+
+
+def _switch_off(history: ClimateHistoryBuilder, start: int, minutes: int):
+    """The heating mode switched off for a while (central load shedding), then back on."""
+    history.state(start, action="off", mode="off")
+    return history.state(start + minutes, action="heating")
+
+
+class TestHeatingModeOff:
+    def test_a_short_mode_off_is_bridged(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        _switch_off(history, 120, 5)
+
+        [segment] = _segments(history)
+
+        assert segment.anchor_time == history.at(60)
+        assert segment.end_reason is RiseEnd.TARGET_REACHED
+
+    def test_repeated_short_mode_offs_are_all_bridged(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        for minute in range(100, 190, 10):
+            _switch_off(history, minute, 5)
+
+        [segment] = _segments(history)
+
+        assert segment.end_reason is RiseEnd.TARGET_REACHED
+
+    def test_a_bridged_mode_off_stays_in_the_heating_time(self) -> None:
+        """Brief offs recur during preheats: the rise keeps its clock time, nothing skipped."""
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        _switch_off(history, 120, 5)
+
+        [segment] = _segments(history)
+
+        assert segment.sheddings == ()
+
+    def test_a_long_mode_off_ends_the_rise_where_it_started(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        _switch_off(history, 120, 40)
+
+        segments = _segments(history)
+
+        assert segments[0].end_reason is RiseEnd.MODE_OFF
+        assert segments[0].end_time == history.at(120)
+
+    def test_heating_back_on_after_a_long_off_anchors_a_new_rise(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 119, ramp(18.0, 90, 1.0)).indoor(130, 18.0)
+        _switch_off(history, 120, 40)
+
+        segments = _segments(history)
+
+        assert [s.anchor_kind for s in segments] == [
+            AnchorKind.SETPOINT_STEP_UP,
+            AnchorKind.HEATING_MODE_ON,
+        ]
+        assert segments[1].anchor_time == history.at(160)
+
+    def test_heating_back_on_after_a_short_off_is_not_an_anchor(self) -> None:
+        """A central load shedding switching the room off for 5 minutes is not a new demand."""
+        history = _idle_room(temp=19.7, target=20.0)
+        _switch_off(history, 60, 5)
+
+        assert _segments(history) == []
+
+    def test_a_target_raised_during_a_short_off_anchors_when_heating_is_back(self) -> None:
+        history = _idle_room()
+        history.state(60, action="off", mode="off").target(62, 20.0)
+        history.state(65, action="heating")
+
+        [segment] = _segments(history)
+
+        assert segment.anchor_kind is AnchorKind.SETPOINT_STEP_UP
+        assert segment.anchor_time == history.at(65)
+
+    def test_a_short_mode_off_at_the_end_of_the_data_does_not_end_the_rise(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.state(170, action="off", mode="off")
+
+        [segment] = _segments(history, end=START + timedelta(minutes=180))
+
+        assert segment.end_reason is RiseEnd.DATA_END
+
+    def test_a_long_mode_off_at_the_end_of_the_data_ends_the_rise(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.state(150, action="off", mode="off")
+
+        [segment] = _segments(history, end=START + timedelta(minutes=180))
+
+        assert segment.end_reason is RiseEnd.MODE_OFF
+        assert segment.end_time == history.at(150)
+
+
+class TestSetpointBlip:
+    def test_a_setpoint_lowered_for_seconds_is_ignored(self) -> None:
+        """A scheduler applying eco then comfort within a minute does not end the rise."""
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        history.target(120, 18.0).target(120.6, 20.0)
+
+        [segment] = _segments(history)
+
+        assert segment.end_reason is RiseEnd.TARGET_REACHED
+
+    def test_a_setpoint_lowered_for_good_ends_the_rise_when_it_was_lowered(self) -> None:
+        history = _idle_room().target(60, 20.0)
+        history.indoor_curve(60, 300, ramp(18.0, 90, 1.0))
+        history.target(120, 18.0)
+
+        [segment] = _segments(history)
+
+        assert segment.end_reason is RiseEnd.SETPOINT_LOWERED
+        assert segment.end_time == history.at(120)
 
 
 class TestFloatReadings:
