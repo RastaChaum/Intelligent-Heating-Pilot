@@ -114,7 +114,7 @@
           "temp_delta_threshold": "Écart de température utilisé pour détecter le début et la fin d'un cycle de chauffe. Une valeur plus faible rend la détection plus sensible. Par défaut : 0,2 °C.",
           "cycle_split_duration_minutes": "Découpe les longs cycles de chauffe en sous-cycles de cette durée pour l'augmentation de données ML. 0 = désactivé (par défaut).",
           "min_cycle_duration_minutes": "Durée du plus court cycle de chauffe retenu pour l'apprentissage. Filtre les micro-cycles (bruit). Par défaut : 5 min.",
-          "max_cycle_duration_minutes": "Durée du plus long cycle de chauffe retenu pour l'apprentissage. Filtre les cycles anormalement longs (dysfonctionnements). Par défaut : 300 min.",
+          "max_cycle_duration_minutes": "Durée maximale d'un cycle de chauffe analysée pour l'apprentissage. Un cycle plus long est coupé à cette durée, pas écarté : son temps mort et sa pente sont mesurés à l'intérieur. Par défaut : 300 min.",
           "safety_shutoff_grace_minutes": "Délai pendant lequel une brève interruption de chauffe (mode sécurité/hors-gel, délestage de Versatile Thermostat, fenêtre ouverte) ne termine pas le cycle en cours. 0 = désactivé. Par défaut : 10 min."
         }
       },
@@ -232,7 +232,7 @@
           "temp_delta_threshold": "Écart de température utilisé pour détecter le début et la fin d'un cycle de chauffe. Une valeur plus faible rend la détection plus sensible. Par défaut : 0,2 °C.",
           "cycle_split_duration_minutes": "Découpe les longs cycles de chauffe en sous-cycles de cette durée pour l'augmentation de données ML. 0 = désactivé (par défaut).",
           "min_cycle_duration_minutes": "Durée du plus court cycle de chauffe retenu pour l'apprentissage. Filtre les micro-cycles (bruit). Par défaut : 5 min.",
-          "max_cycle_duration_minutes": "Durée du plus long cycle de chauffe retenu pour l'apprentissage. Filtre les cycles anormalement longs (dysfonctionnements). Par défaut : 300 min.",
+          "max_cycle_duration_minutes": "Durée maximale d'un cycle de chauffe analysée pour l'apprentissage. Un cycle plus long est coupé à cette durée, pas écarté : son temps mort et sa pente sont mesurés à l'intérieur. Par défaut : 300 min.",
           "safety_shutoff_grace_minutes": "Délai pendant lequel une brève interruption de chauffe (mode sécurité/hors-gel, délestage de Versatile Thermostat, fenêtre ouverte) ne termine pas le cycle en cours. 0 = désactivé. Par défaut : 10 min."
         }
       },

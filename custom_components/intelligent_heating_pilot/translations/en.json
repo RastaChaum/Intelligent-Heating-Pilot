@@ -114,7 +114,7 @@
           "temp_delta_threshold": "Temperature difference used to detect the start and end of a heating cycle. Lower values make the detection more sensitive. Default: 0.2°C.",
           "cycle_split_duration_minutes": "Split long heating cycles into sub-cycles of this duration for ML training augmentation. 0 = disabled (default).",
           "min_cycle_duration_minutes": "Shortest heating cycle kept for learning. Filters out micro-cycles (noise). Default: 5 min.",
-          "max_cycle_duration_minutes": "Longest heating cycle kept for learning. Filters out abnormally long cycles (malfunctions). Default: 300 min.",
+          "max_cycle_duration_minutes": "Longest part of a heating cycle analysed for learning. A longer cycle is cut at this duration, not discarded: its dead time and slope are measured within it. Default: 300 min.",
           "safety_shutoff_grace_minutes": "Grace period for brief heating interruptions (safety/frost mode, Versatile Thermostat load shedding, window opened). Interruptions shorter than this do not end the cycle in progress. 0 = disabled. Default: 10 min."
         }
       },
@@ -232,7 +232,7 @@
           "temp_delta_threshold": "Temperature difference used to detect the start and end of a heating cycle. Lower values make the detection more sensitive. Default: 0.2°C.",
           "cycle_split_duration_minutes": "Split long heating cycles into sub-cycles of this duration for ML training augmentation. 0 = disabled (default).",
           "min_cycle_duration_minutes": "Shortest heating cycle kept for learning. Filters out micro-cycles (noise). Default: 5 min.",
-          "max_cycle_duration_minutes": "Longest heating cycle kept for learning. Filters out abnormally long cycles (malfunctions). Default: 300 min.",
+          "max_cycle_duration_minutes": "Longest part of a heating cycle analysed for learning. A longer cycle is cut at this duration, not discarded: its dead time and slope are measured within it. Default: 300 min.",
           "safety_shutoff_grace_minutes": "Grace period for brief heating interruptions (safety/frost mode, Versatile Thermostat load shedding, window opened). Interruptions shorter than this do not end the cycle in progress. 0 = disabled. Default: 10 min."
         }
       },
