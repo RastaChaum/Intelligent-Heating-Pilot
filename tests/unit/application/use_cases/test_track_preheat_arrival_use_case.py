@@ -281,3 +281,63 @@ async def test_old_outcomes_are_not_reported_and_reset_clears_everything(
     await tracker.reset()
     assert store.outcomes == []
     assert (await tracker.get_confidence()).confidence is None
+
+
+# ---------------------------------------------------------------------------
+# Learning modes compared on arrivals (#351)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_preheat_counts_for_the_mode_it_started_under(
+    store: InMemoryArrivalStore, reader: Mock, clock: Clock
+) -> None:
+    from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+        CycleDetectionMode,
+    )
+
+    mode = {"now": CycleDetectionMode.RISE_FIT}
+    tracker = TrackPreheatArrivalUseCase(
+        store=store,
+        climate_reader=reader,
+        now=clock,
+        retention_days=30,
+        learning_mode=lambda: mode["now"],
+    )
+    await _cycle(tracker, clock, -60, 19.0)
+    mode["now"] = CycleDetectionMode.THRESHOLDS
+    await _cycle(tracker, clock, -10, 20.0)
+    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+
+    (outcome,) = store.outcomes
+    assert outcome.learning_mode is CycleDetectionMode.RISE_FIT
+
+
+@pytest.mark.asyncio
+async def test_the_confidence_is_given_per_learning_mode(
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+) -> None:
+    from dataclasses import replace
+
+    from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+        CycleDetectionMode,
+    )
+
+    clock.at(0)
+    now = clock()
+    store.outcomes = [
+        make_preheat_outcome(2.0, days_ago=3, now=now),
+        make_preheat_outcome(40.0, days_ago=2, now=now),
+        replace(
+            make_preheat_outcome(-1.0, days_ago=1, now=now),
+            learning_mode=CycleDetectionMode.RISE_FIT,
+        ),
+    ]
+
+    by_mode = await tracker.get_confidence_by_mode()
+
+    assert set(by_mode) == {CycleDetectionMode.THRESHOLDS, CycleDetectionMode.RISE_FIT}
+    assert by_mode[CycleDetectionMode.THRESHOLDS].preheats_count == 2
+    assert by_mode[CycleDetectionMode.RISE_FIT].preheats_count == 1
+    assert by_mode[CycleDetectionMode.THRESHOLDS].median_error_minutes == pytest.approx(21.0)
+    assert by_mode[CycleDetectionMode.RISE_FIT].median_error_minutes == pytest.approx(-1.0)

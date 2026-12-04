@@ -149,8 +149,21 @@ cycle to see how well the model fits it: its error (RMSE, in °C; good fits stay
 0.03 °C and above 0.15 °C a cycle is not learnable) and the share of the rise it explains
 (R², from 0 to 1; below 0.5 a cycle is not learnable).
 
-Nothing is stored and learning does not change: cycles found live cannot be excluded, and
-IHP keeps learning from the thresholds.
+Nothing is stored and learning does not change: cycles found live cannot be excluded.
+
+### Choosing the mode IHP learns from
+
+The **Learned** button names the mode IHP learns from (the thresholds until you choose).
+The comparison also shows, for each mode, the preheats IHP drove while learning from it, its
+prediction confidence over them and their typical arrival (negative is early, positive late):
+the way to tell which mode gets your room warm on time.
+
+An administrator can choose **Learn from it** on another mode. After a confirmation, IHP
+forgets the stored cycles, learned slopes and dead time of the device and learns them again
+from the recorder history with that mode, as a learning reset does. The measured arrivals
+and your exclusions are kept (an exclusion matches a cycle by its start time, which can differ
+from one mode to the other). The choice survives restarts and learning resets; choose the
+other mode to go back.
 
 ![Detection modes compared](images/card-compare-en.png)
 
@@ -215,9 +228,10 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `instances` | – | the IHP devices with their climate entity, schedulers, enabled state, sensor entity ids and detection modes |
 | `cycles` | `entry_id` | every stored cycle with its values, derived values, contextual hour, learning verdict, exclusion and format |
 | `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
-| `preheats` | `entry_id` | the preheat IHP is driving, if any |
+| `preheats` | `entry_id` | the preheat IHP is driving, if any, the measured arrivals (with the learning mode of each), the prediction confidence and `confidence_by_mode` |
 | `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
+| `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |
 
 A cycle is identified by its start time (`id`, ISO 8601 in UTC).

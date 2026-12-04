@@ -79,6 +79,7 @@ button.tile .icon { position: absolute; top: 6px; right: 6px; width: 14px; heigh
 .sources { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 10px; }
 .comparison { background: var(--ihp-surface); border-radius: 8px; padding: 8px 10px;
   margin-bottom: 10px; }
+.comparison { overflow-x: auto; }
 .comparison table { margin-top: 4px; }
 .comparison td, .comparison th { border-bottom: 0; padding: 3px 6px; }
 .comparison tr.current td { font-weight: 600; }

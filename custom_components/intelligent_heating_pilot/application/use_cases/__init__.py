@@ -10,6 +10,7 @@ the HeatingOrchestrator to implement complex workflows.
 from __future__ import annotations
 
 from .calculate_anticipation_use_case import CalculateAnticipationUseCase
+from .choose_learning_mode_use_case import ChooseLearningModeUseCase
 from .compare_cycle_detection_use_case import (
     CompareCycleDetectionUseCase,
     DetectionComparison,
@@ -30,6 +31,7 @@ from .update_cache_data_use_case import LearningResetError, UpdateCacheDataUseCa
 
 __all__ = [
     "CalculateAnticipationUseCase",
+    "ChooseLearningModeUseCase",
     "CompareCycleDetectionUseCase",
     "DetectionComparison",
     "DetectionSummary",

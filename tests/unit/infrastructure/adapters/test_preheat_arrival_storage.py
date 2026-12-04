@@ -112,3 +112,42 @@ async def test_clearing_outcomes_forgets_them() -> None:
     await storage.clear_outcomes()
 
     assert await _storage().load_outcomes() == ()
+
+
+@pytest.mark.asyncio
+async def test_the_learning_mode_of_a_preheat_survives_a_restart() -> None:
+    """Each preheat keeps the mode learning used, to compare the modes on arrivals (#351)."""
+    from dataclasses import replace
+
+    from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+        CycleDetectionMode,
+    )
+
+    observation = replace(
+        make_arrival_observation([(-60, 19.0)]), learning_mode=CycleDetectionMode.RISE_FIT
+    )
+    outcome = replace(make_preheat_outcome(5.0), learning_mode=CycleDetectionMode.RISE_FIT)
+    await _storage().save_observation(observation)
+    await _storage().add_outcome(outcome, keep_after=ARRIVAL_SLOT_TIME - timedelta(days=30))
+
+    assert (await _storage().load_observation()).learning_mode is CycleDetectionMode.RISE_FIT
+    (loaded,) = await _storage().load_outcomes()
+    assert loaded.learning_mode is CycleDetectionMode.RISE_FIT
+
+
+@pytest.mark.asyncio
+async def test_a_preheat_stored_before_modes_were_chosen_was_driven_by_the_thresholds() -> None:
+    from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
+        CycleDetectionMode,
+    )
+
+    await _storage().add_outcome(
+        make_preheat_outcome(5.0), keep_after=ARRIVAL_SLOT_TIME - timedelta(days=30)
+    )
+    raw = next(iter(FakeStore.disk.values()))
+    for stored in raw["outcomes"]:
+        stored.pop("learning_mode")
+
+    (loaded,) = await _storage().load_outcomes()
+
+    assert loaded.learning_mode is CycleDetectionMode.THRESHOLDS

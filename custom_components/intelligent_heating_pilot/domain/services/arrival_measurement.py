@@ -141,6 +141,7 @@ class ArrivalMeasurementService:
             slope=observation.slope,
             tolerance_minutes=self.tolerance_for(observation.slope),
             exclusion=observation.exclusion,
+            learning_mode=observation.learning_mode,
         )
 
     @staticmethod

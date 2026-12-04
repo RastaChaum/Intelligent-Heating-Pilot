@@ -160,6 +160,17 @@ try {
   expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector('#details [data-action="exclude"]'))),
     "compare: a cycle detected live can be excluded");
   await page.evaluate(() => window.ihpCard.shadowRoot.getElementById("details").close());
+  // Learning from the rise fit, after a confirmation (#351)
+  const arrivals = await page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#cycles .comparison tbody").innerText);
+  expect(/81 %/.test(arrivals), `compare: no confidence per mode (${arrivals})`);
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="learn-mode"][data-mode="rise_fit"]').click());
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="confirm-learn-mode"]').click());
+  await page.waitForFunction(() => window.ihpCard._instance?.detection?.learning_mode === "rise_fit", null, { timeout: 5000 })
+    .catch(() => problems.push("compare: the learning mode did not change"));
+  await page.waitForFunction(() => !window.ihpCard.shadowRoot.querySelector('[data-action="learn-mode"][data-mode="rise_fit"]'), null, { timeout: 5000 })
+    .catch(() => problems.push("compare: the rise fit is still offered once learned from"));
+  const stored = await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="source"][data-source="stored"]').innerText);
+  expect(stored.includes("Rise fit"), `compare: the learned source does not name its mode (${stored})`);
   await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="source"][data-source="stored"]').click());
   expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector("#cycles .comparison"))), "compare: comparison left on the stored cycles");
   await checkBrowser.close();

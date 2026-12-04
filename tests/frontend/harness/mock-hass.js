@@ -313,7 +313,16 @@ export function createMockHass({ language = "en", admin = true } = {}) {
         },
       ],
       confidence: null,
+      confidence_by_mode: {
+        thresholds: { confidence: 0.62, preheats_count: 9, within_tolerance_count: 6, median_error_minutes: 11.5 },
+        rise_fit: { confidence: 0.81, preheats_count: 4, within_tolerance_count: 4, median_error_minutes: -2.0 },
+      },
     }),
+    "intelligent_heating_pilot/cycles/set_learning_mode": (msg) => {
+      const changed = instance.detection.learning_mode !== msg.mode;
+      instance.detection.learning_mode = msg.mode;
+      return { changed, learning_mode: msg.mode };
+    },
     "intelligent_heating_pilot/cycles/set_excluded": (msg) => {
       let changed = 0;
       for (const c of model.cycles) {

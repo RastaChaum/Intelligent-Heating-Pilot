@@ -55,3 +55,13 @@ Feature: Heating rises are identified from the temperature response of the room
     And the thresholds detect 1 cycle, which learning would not use
     And the listed cycle has a heating slope of 0.33 °C/h, within 0.03 °C/h
     And IHP still learns from the thresholds
+
+  Scenario: An administrator chooses to learn from the rise fit
+    Given the living room of 2026-11-28, at 19.0 °C with its thermostat at 18.0 °C
+    And the target steps up to 20.0 °C at 05:28
+    And a single 19.2 °C reading at 05:31:41, back to 19.0 °C forty seconds later
+    And the room stays at 19.0 °C until 06:29, then warms by 0.33 °C per hour
+    When an administrator chooses to learn from the rise fit
+    Then IHP learns again from that day, with 1 cycle it uses
+    And the learned cycle has a heating slope of 0.33 °C/h, within 0.03 °C/h
+    And IHP still learns from the rise fit after a restart

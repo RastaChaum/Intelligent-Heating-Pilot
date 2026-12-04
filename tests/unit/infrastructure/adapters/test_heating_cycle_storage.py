@@ -791,3 +791,40 @@ async def test_cycle_stored_before_plateau_recording_has_no_plateau(
 
     assert restored.plateau_start_time is None
     assert restored.plateau_start_temp is None
+
+
+@pytest.mark.asyncio
+async def test_the_fit_and_verdict_of_a_rise_fit_cycle_survive_serialization(
+    cache: HAHeatingCycleStorage, device_id: str, base_time: datetime
+) -> None:
+    """A stored rise-fit cycle keeps the verdict learning reads (#351)."""
+    from dataclasses import replace
+
+    from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
+        RiseVerdict,
+    )
+    from tests.unit.domain.fixtures import make_rise_fit
+
+    cycle = replace(
+        create_test_heating_cycle(device_id, base_time),
+        fit=make_rise_fit(plateau_minutes=95.0, pre_slope_per_hour=-0.1),
+        identification_verdict=RiseVerdict.NOT_IDENTIFIABLE,
+    )
+
+    restored = cache._deserialize_heating_cycle(cache._serialize_heating_cycle(cycle))
+
+    assert restored.fit == cycle.fit
+    assert restored.identification_verdict is RiseVerdict.NOT_IDENTIFIABLE
+
+
+@pytest.mark.asyncio
+async def test_a_threshold_cycle_stores_no_fit(
+    cache: HAHeatingCycleStorage, device_id: str, base_time: datetime
+) -> None:
+    stored = cache._serialize_heating_cycle(create_test_heating_cycle(device_id, base_time))
+
+    restored = cache._deserialize_heating_cycle(stored)
+
+    assert stored["fit"] is None
+    assert restored.fit is None
+    assert restored.identification_verdict is None

@@ -280,12 +280,14 @@ export function detectionRange(period, now) {
 
 /**
  * Rows comparing what each detection mode finds on the period (#351): the mode IHP learns
- * from is flagged, and the cycles learning would not use are counted.
+ * from is flagged, the cycles learning would not use are counted, and the arrivals of the
+ * preheats driven while learning from each mode are attached (null when none was measured).
  */
-export function comparisonRows(summaries, learningMode) {
+export function comparisonRows(summaries, learningMode, confidenceByMode = {}) {
   return (summaries || []).map((summary) => ({
     ...summary,
     learning: summary.mode === learningMode,
     unused: summary.total - summary.used,
+    arrivals: confidenceByMode?.[summary.mode] || null,
   }));
 }

@@ -16,6 +16,10 @@ from typing import TYPE_CHECKING
 
 from ...domain.services.arrival_measurement import ArrivalMeasurementService
 from ...domain.services.prediction_confidence import PredictionConfidenceService
+from ...domain.value_objects.cycle_detection_mode import (
+    DEFAULT_LEARNING_DETECTION_MODE,
+    CycleDetectionMode,
+)
 from ...domain.value_objects.preheat_arrival import (
     ArrivalExclusionReason,
     ArrivalObservation,
@@ -44,6 +48,7 @@ class TrackPreheatArrivalUseCase:
         measurement: ArrivalMeasurementService | None = None,
         confidence_service: PredictionConfidenceService | None = None,
         priority: ArrivalPriority = ArrivalPriority.COMFORT,
+        learning_mode: Callable[[], CycleDetectionMode] | None = None,
     ) -> None:
         """Initialize the use case.
 
@@ -56,6 +61,8 @@ class TrackPreheatArrivalUseCase:
             confidence_service: Derives the confidence (default service when omitted).
             priority: Which miss the default confidence service punishes more; comfort until
                 an economy mode exists.
+            learning_mode: The cycle detection mode learning uses now; each preheat records
+                the one it started under, so the modes can be compared on arrivals (#351).
         """
         self._store = store
         self._reader = climate_reader
@@ -63,6 +70,7 @@ class TrackPreheatArrivalUseCase:
         self._retention = timedelta(days=max(1, retention_days))
         self._measurement = measurement or ArrivalMeasurementService()
         self._confidence = confidence_service or PredictionConfidenceService(priority)
+        self._learning_mode = learning_mode or (lambda: DEFAULT_LEARNING_DETECTION_MODE)
         # Set by the state listener, applied at the recalculation it requests
         self._user_change_pending = False
 
@@ -111,6 +119,19 @@ class TrackPreheatArrivalUseCase:
         """Return the confidence and statistics of the preheats measured within the retention."""
         now = self._now()
         return self._confidence.calculate(await self._kept_outcomes(now), now)
+
+    async def get_confidence_by_mode(self) -> dict[CycleDetectionMode, PredictionConfidence]:
+        """Return the confidence of the preheats driven under each learning mode (#351).
+
+        Only the modes with at least one preheat measured within the retention are given.
+        """
+        now = self._now()
+        outcomes = await self._kept_outcomes(now)
+        return {
+            mode: self._confidence.calculate([o for o in outcomes if o.learning_mode is mode], now)
+            for mode in CycleDetectionMode
+            if any(o.learning_mode is mode for o in outcomes)
+        }
 
     async def get_outcomes(self) -> tuple[PreheatOutcome, ...]:
         """Return the preheats measured within the retention, newest first."""
@@ -191,6 +212,7 @@ class TrackPreheatArrivalUseCase:
             target_temp=driven_slot.target_temp,
             slope=slope if slope is not None and slope > 0 else None,
             started_at=now,
+            learning_mode=self._learning_mode(),
         )
 
     def _observe(
