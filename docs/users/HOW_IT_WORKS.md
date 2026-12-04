@@ -254,7 +254,7 @@ The dead time ends once the room has gained 0.2°C, and the formula then counts 
 - **System latency**: Time for boiler/heat pump to ramp up
 - **Sensor response**: Temperature sensor accuracy and measurement lag
 
-IHP automatically learns dead time from your heating cycles and refines it over time, similar to how it learns the heating slope. It uses the same cycles: a cycle ignored for the heating slope (disturbed, or one that never warmed the room) is ignored for the dead time too. No dead time is too long to be learned: a slow underfloor preheat is learned with its full dead time. A cycle longer than the **Maximum Cycle Duration** setting (5 hours by default) is not learned at all, so raise that setting if your preheats take longer.
+IHP automatically learns dead time from your heating cycles and refines it over time, similar to how it learns the heating slope. It uses the same cycles: a cycle ignored for the heating slope (disturbed, or one that never warmed the room) is ignored for the dead time too. No dead time is too long to be learned: a slow underfloor preheat is learned with its full dead time. A cycle longer than the **Maximum Cycle Duration** setting (5 hours by default) is cut at that duration, and its dead time and slope are measured within it: raise that setting if your dead time alone can last longer.
 
 ### Environmental Adjustments
 

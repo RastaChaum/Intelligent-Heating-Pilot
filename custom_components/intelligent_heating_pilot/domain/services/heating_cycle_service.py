@@ -98,7 +98,8 @@ class HeatingCycleService(IHeatingCycleService):
             cycle_split_duration_minutes: Duration in minutes to split long heating
                 cycles into smaller sub-cycles for granular analysis. If 0, cycles are not split.
             min_cycle_duration_minutes: Minimum duration for a valid heating cycle.
-            max_cycle_duration_minutes: Maximum duration for a single heating cycle (before splitting).
+            max_cycle_duration_minutes: Longest heating cycle analysed (before splitting): a
+                longer cycle is cut at this duration, not discarded.
             safety_shutoff_grace_minutes: Grace period in minutes for brief heating interruptions:
                 ``hvac_mode`` off (safety or frost-protection cutoff), VTherm load shedding
                 (``power`` preset) and target drops such as an open window (#260).
@@ -551,7 +552,6 @@ class HeatingCycleService(IHeatingCycleService):
 
         if not (
             duration_minutes >= self._min_cycle_duration_minutes
-            and duration_minutes <= self._max_cycle_duration_minutes
             and start_indoor_temp is not None
             and end_indoor_temp is not None
             and target_temp is not None
@@ -559,8 +559,18 @@ class HeatingCycleService(IHeatingCycleService):
             _LOGGER.debug("Skipping invalid cycle due to duration or missing temp data.")
             return []
 
-        # Compute energy, runtime and tariff breakdown using helper methods
+        # The slot is looked up over the whole demand: a slot that came due after the cut was
+        # still the one the room was heating for
         data = history_data_set.data
+        scheduled_slot_time = scheduled_slot_of_cycle(
+            data.get(HistoricalDataKey.SCHEDULED_SLOT, []), start_time, end_time, target_temp
+        )
+        if duration_minutes > self._max_cycle_duration_minutes:
+            end_time, end_indoor_temp = self._cut_to_max_duration(
+                start_time, end_time, end_indoor_temp, history_data_set
+            )
+
+        # Compute energy, runtime and tariff breakdown using helper methods
 
         total_energy_kwh = self._compute_energy_kwh(data, start_time, end_time)
         heating_duration_minutes = self._compute_runtime_minutes(
@@ -605,9 +615,6 @@ class HeatingCycleService(IHeatingCycleService):
                 start_time,
                 end_time,
             )
-        scheduled_slot_time = scheduled_slot_of_cycle(
-            data.get(HistoricalDataKey.SCHEDULED_SLOT, []), start_time, end_time, target_temp
-        )
         if scheduled_slot_time is not None:
             _LOGGER.debug(
                 "Cycle from %s to %s was still heating when its slot came due at %s: "
@@ -649,6 +656,43 @@ class HeatingCycleService(IHeatingCycleService):
             return self._split_into_cycles(cycle, history_data_set, split_duration_minutes)
 
         return [cycle]
+
+    def _cut_to_max_duration(
+        self,
+        start_time: datetime,
+        end_time: datetime,
+        end_indoor_temp: float,
+        history_data_set: HistoricalDataSet,
+    ) -> tuple[datetime, float]:
+        """End a cycle longer than the maximum duration at that duration.
+
+        A TPI thermostat often approaches its target at partial power, so a slow preheat
+        lasts hours without any malfunction. Discarding it lost the very cycles that teach
+        IHP to start earlier and left only the fast mornings to learn from. The cut cycle
+        keeps its dead time, heating phase and slope, measured within the cut window.
+
+        Args:
+            start_time: Start of the cycle.
+            end_time: Where the cycle would have ended without the cut.
+            end_indoor_temp: Indoor temperature at that end, kept if none was read before
+                the cut.
+            history_data_set: Historical indoor temperature data.
+
+        Returns:
+            The cut end and the indoor temperature at it.
+        """
+        cut_end = start_time + timedelta(minutes=self._max_cycle_duration_minutes)
+        cut_temp = self._get_value_at_time(
+            history_data_set.data.get(HistoricalDataKey.INDOOR_TEMP, []), cut_end, float
+        )
+        _LOGGER.debug(
+            "Cycle from %s to %s is longer than %d min: cut at %s",
+            start_time,
+            end_time,
+            self._max_cycle_duration_minutes,
+            cut_end,
+        )
+        return cut_end, cut_temp if cut_temp is not None else end_indoor_temp
 
     def _split_into_cycles(
         self,
