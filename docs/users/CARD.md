@@ -140,7 +140,10 @@ chooses what it shows:
 - **Rise fit**: the cycles found live by anchoring each rise on the start of the heating demand
   and fitting the dead time and the slope on the whole rise, so one noisy reading does not
   decide them. A load shedding of up to 15 minutes is left out of the heating time; a longer
-  one makes the cycle disturbed.
+  one makes the cycle disturbed. The heating switched off for up to 15 minutes (a central load
+  shedding does it again and again during a preheat) and a target lowered for less than
+  2 minutes (a scheduler applying two slots in a row) do not end the cycle either. A comfort
+  slot applied during a load shedding starts the cycle when the shedding ends.
 
 With a live mode, the card reads the period from the recorder, runs every mode on it and
 shows them side by side: cycles detected, learnable ones, their median slope and dead time.
