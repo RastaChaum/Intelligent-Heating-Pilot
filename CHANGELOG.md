@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The card of a new release candidate was not loaded** (#351) – Release candidates share the version of the release they prepare, and the card was served under a path holding only that version, with long cache headers: after installing a new candidate, the browser kept the previous card. The card path now also holds a fingerprint of the card files, so any change to the card loads in the browser after Home Assistant restarts.
 - **A room heating faster than predicted gets its preheat postponed again** (#318) – A running preheat is postponed when its recalculated start is at least the *Preheating Revert Time Delta* after the current time. The start used to be compared with the previous recalculation. Each temperature change moves it by a few minutes only, so a running preheat was almost never postponed, however far ahead the room was. The start still includes the dead time, which heating pays again when it restarts. A room is therefore postponed only when it is ahead by more than its dead time, the margin and the threshold together, and a room with underfloor heating almost never is.
 
 ## [0.8.1] - 2026-11-30

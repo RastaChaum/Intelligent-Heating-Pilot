@@ -13,8 +13,10 @@ from custom_components.intelligent_heating_pilot.infrastructure import frontend_
 from custom_components.intelligent_heating_pilot.infrastructure.frontend_registration import (
     CARD_MODULE,
     DATA_FRONTEND_REGISTERED,
+    FINGERPRINT_LENGTH,
     FRONTEND_DIR,
     async_register_frontend,
+    frontend_fingerprint,
 )
 
 VERSION = "9.9.9"
@@ -27,6 +29,7 @@ def _hass(with_frontend: bool = True) -> Mock:
     hass = Mock()
     hass.data = {DATA_EXTRA_MODULE_URL: set()} if with_frontend else {}
     hass.http.async_register_static_paths = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda job, *args: job(*args))
     return hass
 
 
@@ -44,11 +47,28 @@ async def test_card_is_served_under_a_versioned_path_and_loaded() -> None:
         await async_register_frontend(hass)
 
     (configs,) = hass.http.async_register_static_paths.await_args.args
-    assert configs[0].url_path == f"/intelligent_heating_pilot/frontend/{VERSION}"
+    url_path = f"/intelligent_heating_pilot/frontend/{VERSION}-{frontend_fingerprint(FRONTEND_DIR)}"
+    assert configs[0].url_path == url_path
     assert Path(configs[0].path) == FRONTEND_DIR
-    assert hass.data[DATA_EXTRA_MODULE_URL] == {
-        f"/intelligent_heating_pilot/frontend/{VERSION}/{CARD_MODULE}"
-    }
+    assert hass.data[DATA_EXTRA_MODULE_URL] == {f"{url_path}/{CARD_MODULE}"}
+
+
+def test_fingerprint_changes_with_the_card_files(tmp_path: Path) -> None:
+    """Release candidates share a version: only the files tell two cards apart (#351)."""
+    (tmp_path / CARD_MODULE).write_text("// card")
+    before = frontend_fingerprint(tmp_path)
+
+    (tmp_path / CARD_MODULE).write_text("// card with the comparison")
+
+    assert frontend_fingerprint(tmp_path) != before
+    assert len(before) == FINGERPRINT_LENGTH
+
+
+def test_fingerprint_is_stable_for_the_same_files(tmp_path: Path) -> None:
+    (tmp_path / "b.js").write_text("b")
+    (tmp_path / "a.js").write_text("a")
+
+    assert frontend_fingerprint(tmp_path) == frontend_fingerprint(tmp_path)
 
 
 async def test_registration_happens_once() -> None:
