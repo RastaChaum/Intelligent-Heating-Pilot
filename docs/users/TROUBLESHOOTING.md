@@ -350,7 +350,7 @@ If you find the same start, the calculation is right and the learned values are 
 
 2. **Check the limits:**
    - IHP never starts more than 6 hours before a slot
-   - A heating cycle longer than **Maximum Cycle Duration** (5 hours by default) is not learned: raise it for slow underfloor heating
+   - A heating cycle is analysed over **Maximum Cycle Duration** at most (5 hours by default): raise it if the dead time of slow underfloor heating alone lasts longer
 
 3. **Check the weather:**
    - A sudden cold spell slows the room down before new cycles are learned
@@ -517,7 +517,7 @@ Prediction Confidence is not a sign of learning by itself: it measures how often
 
 2. **Verify heating cycles:**
    - Cycles disturbed by load shedding or safety mode are not learned
-   - Cycles longer than **Maximum Cycle Duration** are not learned
+   - Cycles whose dead time lasts longer than **Maximum Cycle Duration** are not learned
    - Cycles in which the room barely warms are not learned
    - See [Learned values stopped changing](#learned-values-stopped-changing) for how to check each cause
    - Enable debug logging and look for heating cycle extraction messages
@@ -544,12 +544,12 @@ Prediction Confidence is not a sign of learning by itself: it measures how often
 
 **First, how often the values change:** IHP reads the new heating cycles from the recorder history once a day, 24 hours after Home Assistant started, and at each start. A value that changes at most once a day is normal. Values that stay identical for several days although the room heats every day mean that IHP keeps none of its cycles. The causes below are the usual ones, most frequent first.
 
-**Cause 1: the preheats last longer than Maximum Cycle Duration**
+**Cause 1: the dead time lasts longer than Maximum Cycle Duration**
 
-A cycle longer than **Maximum Cycle Duration** is not learned at all. The setting is in **Cycle detection**, on the device or in the **Central configuration** if the device inherits it.
+A cycle longer than **Maximum Cycle Duration** is cut at that duration, and its dead time and slope are measured within it. A room that only starts warming after the setting leaves nothing to measure, so its cycles are not learned. The setting is in **Cycle detection**, on the device or in the **Central configuration** if the device inherits it.
 
-- **How to check:** look at the thermostat history on a typical morning. Measure the time from the moment the target rises to the moment the room reaches it, or to the end of the slot if it never does. If that is longer than the setting, none of these preheats is learned.
-- **Solution:** raise **Maximum Cycle Duration** above your longest preheats (up to 360 minutes). A low value suits a powerful heating system only if every preheat stays shorter than it.
+- **How to check:** look at the thermostat history on a typical morning. Measure the time from the moment the target rises to the moment the room has gained 0.2 °C. If that is longer than the setting, none of these preheats is learned.
+- **Solution:** raise **Maximum Cycle Duration** well above your longest dead times (up to 360 minutes), so the cut cycle still holds part of the rise.
 
 **Cause 2: the room barely warms during a preheat**
 

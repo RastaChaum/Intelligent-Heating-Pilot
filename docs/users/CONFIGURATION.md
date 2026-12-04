@@ -504,7 +504,7 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
 | **Minimum Cycle Duration** | 5 minutes | 1 - 30 min | Shortest valid heating cycle |
-| **Maximum Cycle Duration** | 300 minutes (5h) | 15 - 360 min | Longest valid heating cycle |
+| **Maximum Cycle Duration** | 300 minutes (5h) | 15 - 360 min | Longest part of a heating cycle analysed: a longer cycle is cut at it |
 
 **When to Adjust:**
 
@@ -517,8 +517,8 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 **Maximum Duration:**
 - 🔻 **Lower (120-180 min)**: For well-insulated homes or powerful heating systems
 - 🔺 **Higher (240-360 min)**: For poorly insulated spaces, weak heating systems, or underfloor heating whose preheats last more than 5 hours
-- ⚠️ **Too low**: May exclude long but valid heating cycles: a cycle longer than this setting is not learned at all, and the slowest preheats are the ones that teach IHP to start earlier
-- ⚠️ **Too high**: May include abnormal cycles from sensor malfunctions
+- ⚠️ **Too low**: A longer cycle is cut at this duration and its dead time and slope are measured within it. A dead time longer than the setting is never seen, and the cycle is not learned
+- ⚠️ **Too high**: The slope of a slow approach to the target is measured over a longer stretch, which a plateau below the target can lower
 
 #### Cycle Split Duration (Advanced)
 
