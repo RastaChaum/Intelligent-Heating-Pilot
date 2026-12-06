@@ -206,7 +206,6 @@ class HeatingOrchestrator:
                 if isinstance(next_slot, ScheduledTimeslot)
                 else anticipation_data.get("timeslot_id")
             ),
-            current_temp=anticipation_data.get("current_temp"),
             slope=anticipation_data.get("learned_heating_slope"),
             ihp_enabled=ihp_enabled,
         )

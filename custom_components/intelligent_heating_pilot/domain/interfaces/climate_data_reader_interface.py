@@ -58,6 +58,19 @@ class IClimateDataReader(ABC):
         """
 
     @abstractmethod
+    def get_measured_temperature(self) -> float | None:
+        """Retrieve the room temperature the climate's sensor measures now.
+
+        This is the raw reading, not a smoothed one: it tells when the room really got to a
+        temperature, which the arrival of a preheat is measured on (#359). The anticipation
+        reads a smoothed temperature instead, so a toggling sensor does not move its start.
+
+        Returns:
+            The measured temperature in Celsius, or ``None`` when the climate entity is
+            unavailable or publishes no numeric reading.
+        """
+
+    @abstractmethod
     async def wait_for_state_change(self, timeout_seconds: float) -> bool:
         """Wait for the next state change of the climate entity.
 

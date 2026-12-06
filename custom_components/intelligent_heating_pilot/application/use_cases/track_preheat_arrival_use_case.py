@@ -54,7 +54,8 @@ class TrackPreheatArrivalUseCase:
 
         Args:
             store: Keeps the observation in progress and the measured preheats.
-            climate_reader: Tells whether the climate reports a disturbance.
+            climate_reader: Gives the measured room temperature and tells whether the
+                climate reports a disturbance.
             now: Current time, timezone-aware.
             retention_days: How long measured preheats are kept, like the device's cycles.
             measurement: Measures an observation (default service when omitted).
@@ -86,20 +87,22 @@ class TrackPreheatArrivalUseCase:
         self,
         driven_slot: ScheduledTimeslot | None,
         next_slot_id: str | None,
-        current_temp: float | None,
         slope: float | None,
         ihp_enabled: bool,
     ) -> None:
         """Advance the measurement by one anticipation cycle.
 
+        The room temperature is the climate's measured one, read here: the anticipation's is
+        smoothed, and lagged the arrival by tens of minutes on a slow room (#359).
+
         Args:
             driven_slot: The slot of the preheat IHP drives now, None when it drives none.
             next_slot_id: Identity of the next slot of the anticipation, None without any.
-            current_temp: Room temperature now, None when unknown.
             slope: Heating slope the anticipation uses, in °C/h.
             ihp_enabled: Whether IHP's switch is on.
         """
         now = self._now()
+        current_temp = self._reader.get_measured_temperature()
         user_changed, self._user_change_pending = self._user_change_pending, False
         stored = await self._store.load_observation()
         observation = self._follow_moved_slot(stored, driven_slot)
