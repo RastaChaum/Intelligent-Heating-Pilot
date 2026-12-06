@@ -68,6 +68,7 @@ def tracker(store: InMemoryArrivalStore, reader: Mock, clock: Clock) -> TrackPre
 
 async def _cycle(
     tracker: TrackPreheatArrivalUseCase,
+    reader: Mock,
     clock: Clock,
     minutes: float,
     temp: float | None,
@@ -75,11 +76,12 @@ async def _cycle(
     next_id: str | None = SLOT_ID,
     ihp_enabled: bool = True,
 ) -> None:
+    """Run one anticipation cycle, the room sensor reading ``temp``."""
     clock.at(minutes)
+    reader.get_measured_temperature.return_value = temp
     await tracker.follow(
         driven_slot=_slot() if driven else None,
         next_slot_id=next_id,
-        current_temp=temp,
         slope=1.0,
         ihp_enabled=ihp_enabled,
     )
@@ -87,29 +89,44 @@ async def _cycle(
 
 @pytest.mark.asyncio
 async def test_a_driven_preheat_arriving_early_is_recorded_at_its_slot(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
-    await _cycle(tracker, clock, -10, 20.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -10, 20.0)
     assert store.outcomes == []
 
-    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
 
     (outcome,) = store.outcomes
     assert outcome.reached
-    assert outcome.error_minutes == pytest.approx(-15.0)
+    assert outcome.error_minutes == pytest.approx(-10.0)
     assert store.observation is None
 
 
 @pytest.mark.asyncio
-async def test_a_late_room_is_watched_after_its_slot(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+async def test_the_arrival_is_read_from_the_room_sensor(
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
-    await _cycle(tracker, clock, 1, 19.5, driven=False, next_id=OTHER_ID)
+    """06/12: the sensor read 20.0 at 09:09:33 for a 09:15 slot, the smoothed value 19.8 (#359)."""
+    await _cycle(tracker, reader, clock, -30, 19.8)
+    await _cycle(tracker, reader, clock, -5.45, 20.0)
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+
+    (outcome,) = store.outcomes
+    assert outcome.reached
+    assert outcome.error_minutes == pytest.approx(-5.45)
+    assert outcome.gap_at_slot_c == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_late_room_is_watched_after_its_slot(
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
+) -> None:
+    await _cycle(tracker, reader, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, 1, 19.5, driven=False, next_id=OTHER_ID)
     assert store.outcomes == []
 
-    await _cycle(tracker, clock, 25, 19.9, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, 25, 19.9, driven=False, next_id=OTHER_ID)
 
     (outcome,) = store.outcomes
     assert outcome.error_minutes == pytest.approx(25.0)
@@ -117,10 +134,10 @@ async def test_a_late_room_is_watched_after_its_slot(
 
 @pytest.mark.asyncio
 async def test_a_compute_only_preheat_is_not_measured(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0, driven=False)
-    await _cycle(tracker, clock, 90, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -60, 19.0, driven=False)
+    await _cycle(tracker, reader, clock, 90, 20.0, driven=False, next_id=OTHER_ID)
 
     assert store.outcomes == []
     assert store.observation is None
@@ -128,36 +145,36 @@ async def test_a_compute_only_preheat_is_not_measured(
 
 @pytest.mark.asyncio
 async def test_a_slot_no_longer_next_before_its_time_records_nothing(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
 
-    await _cycle(tracker, clock, -50, 19.2, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -50, 19.2, driven=False, next_id=OTHER_ID)
 
     assert store.observation is None
-    await _cycle(tracker, clock, 90, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, 90, 20.0, driven=False, next_id=OTHER_ID)
     assert store.outcomes == []
 
 
 @pytest.mark.asyncio
 async def test_switching_ihp_off_before_the_slot_records_nothing(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
 
-    await _cycle(tracker, clock, -50, 19.2, driven=False, ihp_enabled=False)
+    await _cycle(tracker, reader, clock, -50, 19.2, driven=False, ihp_enabled=False)
 
     assert store.observation is None
 
 
 @pytest.mark.asyncio
 async def test_a_postponed_preheat_goes_on_being_measured(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -90, 19.0)
-    await _cycle(tracker, clock, -60, 19.5, driven=False)  # postponed: still the next slot
-    await _cycle(tracker, clock, -20, 19.6)  # started again
-    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -90, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.5, driven=False)  # postponed: still the next slot
+    await _cycle(tracker, reader, clock, -20, 19.6)  # started again
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
 
     (outcome,) = store.outcomes
     assert outcome.started_at == SLOT - timedelta(minutes=90)
@@ -165,14 +182,18 @@ async def test_a_postponed_preheat_goes_on_being_measured(
 
 @pytest.mark.asyncio
 async def test_a_user_change_before_arrival_leaves_the_preheat_out(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, caplog
+    tracker: TrackPreheatArrivalUseCase,
+    store: InMemoryArrivalStore,
+    clock: Clock,
+    caplog,
+    reader: Mock,
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
 
     tracker.note_user_change()
     with caplog.at_level(logging.INFO):
-        await _cycle(tracker, clock, -30, 19.4)
-    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+        await _cycle(tracker, reader, clock, -30, 19.4)
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
 
     (outcome,) = store.outcomes
     assert outcome.exclusion is ArrivalExclusionReason.USER_CHANGE
@@ -182,13 +203,13 @@ async def test_a_user_change_before_arrival_leaves_the_preheat_out(
 
 @pytest.mark.asyncio
 async def test_a_user_change_after_arrival_does_not_count(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 20.0)
+    await _cycle(tracker, reader, clock, -60, 20.0)
 
     tracker.note_user_change()
-    await _cycle(tracker, clock, -30, 20.1)
-    await _cycle(tracker, clock, 0, 20.1, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -30, 20.1)
+    await _cycle(tracker, reader, clock, 0, 20.1, driven=False, next_id=OTHER_ID)
 
     assert store.outcomes[0].counts
 
@@ -197,24 +218,25 @@ async def test_a_user_change_after_arrival_does_not_count(
 async def test_a_disturbance_before_arrival_leaves_the_preheat_out(
     tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
     reader.is_heating_disturbed.return_value = True
-    await _cycle(tracker, clock, -40, 18.8)
+    await _cycle(tracker, reader, clock, -40, 18.8)
     reader.is_heating_disturbed.return_value = False
-    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
 
     assert store.outcomes[0].exclusion is ArrivalExclusionReason.DISTURBANCE
 
 
 @pytest.mark.asyncio
 async def test_a_new_preheat_measures_the_one_still_watched(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
-    await _cycle(tracker, clock, 10, 19.5, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, 10, 19.5, driven=False, next_id=OTHER_ID)
 
     clock.at(20)
-    await tracker.follow(_slot(OTHER_ID, SLOT + timedelta(hours=1)), OTHER_ID, 19.6, 1.0, True)
+    reader.get_measured_temperature.return_value = 19.6
+    await tracker.follow(_slot(OTHER_ID, SLOT + timedelta(hours=1)), OTHER_ID, 1.0, True)
 
     (outcome,) = store.outcomes
     assert not outcome.reached
@@ -226,13 +248,14 @@ async def test_a_new_preheat_measures_the_one_still_watched(
 
 @pytest.mark.asyncio
 async def test_a_moved_slot_keeps_its_readings(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
 
     clock.at(-30)
     moved = _slot(at=SLOT + timedelta(minutes=15))
-    await tracker.follow(moved, SLOT_ID, 19.5, 1.0, True)
+    reader.get_measured_temperature.return_value = 19.5
+    await tracker.follow(moved, SLOT_ID, 1.0, True)
 
     assert store.observation is not None
     assert store.observation.slot_time == moved.target_time
@@ -241,22 +264,22 @@ async def test_a_moved_slot_keeps_its_readings(
 
 @pytest.mark.asyncio
 async def test_an_unchanged_reading_is_not_saved_again(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
     saves = store.saves
 
-    await _cycle(tracker, clock, -55, 19.0)
+    await _cycle(tracker, reader, clock, -55, 19.0)
 
     assert store.saves == saves
 
 
 @pytest.mark.asyncio
 async def test_no_reading_records_nothing(
-    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock
+    tracker: TrackPreheatArrivalUseCase, store: InMemoryArrivalStore, clock: Clock, reader: Mock
 ) -> None:
-    await _cycle(tracker, clock, -60, None)
-    await _cycle(tracker, clock, 61, None, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -60, None)
+    await _cycle(tracker, reader, clock, 61, None, driven=False, next_id=OTHER_ID)
 
     assert store.outcomes == []
     assert store.observation is None
@@ -304,10 +327,10 @@ async def test_a_preheat_counts_for_the_mode_it_started_under(
         retention_days=30,
         learning_mode=lambda: mode["now"],
     )
-    await _cycle(tracker, clock, -60, 19.0)
+    await _cycle(tracker, reader, clock, -60, 19.0)
     mode["now"] = CycleDetectionMode.THRESHOLDS
-    await _cycle(tracker, clock, -10, 20.0)
-    await _cycle(tracker, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
+    await _cycle(tracker, reader, clock, -10, 20.0)
+    await _cycle(tracker, reader, clock, 0, 20.0, driven=False, next_id=OTHER_ID)
 
     (outcome,) = store.outcomes
     assert outcome.learning_mode is CycleDetectionMode.RISE_FIT

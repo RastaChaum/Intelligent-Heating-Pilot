@@ -14,8 +14,15 @@ Feature: Prediction confidence from the arrival of driven preheats
     When the room temperature is 19.0 °C at 06:00
     And the room temperature is 20.0 °C at 06:50
     And the slot time passes
-    Then a preheat arriving 15 minutes early is recorded
+    Then a preheat arriving 10 minutes early is recorded
     And the prediction confidence is 18 percent
+
+  Scenario: The room arrives when its sensor first reads the target
+    # The sensor holds 19.8 °C until it reports 20.0 °C: no arrival time is invented in between
+    When the room temperature is 19.8 °C at 06:00
+    And the room temperature is 20.0 °C at 06:54
+    And the slot time passes
+    Then a preheat arriving 6 minutes early is recorded
 
   Scenario: A room still short of its target is watched after its slot
     When the room temperature is 19.0 °C at 06:00

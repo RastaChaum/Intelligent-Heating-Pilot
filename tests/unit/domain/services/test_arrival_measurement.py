@@ -1,7 +1,7 @@
 """Unit tests for the arrival measurement of driven preheats (#301).
 
-The arrival is the first time the room came within one sensor step of its target,
-interpolated between readings; a room not arrived within the hour after its slot is late by
+The arrival is the time of the first reading within one sensor step of the target: a room
+sensor holds its value until its next report, so no time between readings is invented (#359); a room not arrived within the hour after its slot is late by
 at least that hour, or by the projection from its gap and slope when larger.
 """
 
@@ -28,22 +28,22 @@ SERVICE = ArrivalMeasurementService()
 class TestArrivalTime:
     """When the room counts as arrived."""
 
-    def test_interpolates_between_the_readings_around_the_level(self) -> None:
-        # Level is 19.9: halfway between 19.6 at -40 and 20.2 at -20
+    def test_arrives_at_the_first_reading_at_the_level(self) -> None:
+        # Level is 19.9: 19.6 is held until 20.2 is read at -20
         observation = make_arrival_observation([(-60, 19.0), (-40, 19.6), (-20, 20.2)])
 
-        assert SERVICE.arrival_time(observation) == at_slot(-30)
+        assert SERVICE.arrival_time(observation) == at_slot(-20)
 
     def test_one_sensor_step_below_the_target_is_arrived(self) -> None:
         observation = make_arrival_observation([(-30, 19.8), (-10, 19.9)])
 
         assert SERVICE.arrival_time(observation) == at_slot(-10)
 
-    def test_hourly_readings_are_interpolated(self) -> None:
-        # An hourly sensor: 19.5 at 06:10, 20.3 at 07:10 -> crosses 19.9 at 06:40
-        observation = make_arrival_observation([(-50, 19.5), (10, 20.3)])
+    def test_a_long_hold_is_not_interpolated(self) -> None:
+        # 06/12 smoothed values: 19.8 held 45 min, then 20.01; interpolating said +15.8 (#359)
+        observation = make_arrival_observation([(-5.45, 19.8), (39.07, 20.01)])
 
-        assert SERVICE.arrival_time(observation) == at_slot(-20)
+        assert SERVICE.arrival_time(observation) == at_slot(39.07)
 
     def test_room_already_at_target_arrived_at_the_first_reading(self) -> None:
         observation = make_arrival_observation([(-90, 20.0)])
@@ -91,7 +91,7 @@ class TestMeasure:
 
         assert outcome is not None
         assert outcome.reached
-        assert outcome.error_minutes == pytest.approx(-15.0)
+        assert outcome.error_minutes == pytest.approx(-10.0)
         assert outcome.gap_at_slot_c == 0.0
 
     def test_late_arrival_within_the_observation_is_measured(self) -> None:

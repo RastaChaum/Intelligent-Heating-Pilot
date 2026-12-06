@@ -475,12 +475,13 @@ class TestPredictionConfidence:
     async def test_each_cycle_is_followed_and_reports_the_confidence(
         self, orchestrator: HeatingOrchestrator, tracker: Mock, slot: ScheduledTimeslot
     ) -> None:
+        """The anticipation's smoothed temperature is not handed over: the tracker reads the
+        room sensor itself (#359)."""
         data = await orchestrator.calculate_and_schedule_anticipation(ihp_enabled=True)
 
         tracker.follow.assert_awaited_once_with(
             driven_slot=slot,
             next_slot_id=slot.timeslot_id,
-            current_temp=19.2,
             slope=1.5,
             ihp_enabled=True,
         )
