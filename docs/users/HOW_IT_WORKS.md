@@ -330,7 +330,7 @@ Only the preheats IHP **drove**: the thermostat took the slot's action at the an
 
 ### How Is the Arrival Measured?
 
-- IHP follows the room temperature from the start of the preheat. The room **arrives** when it first comes within one sensor step (**0.1 °C**) of its target. The time is interpolated between the readings around that moment, so a sensor that reports only every hour does not add an hour of error.
+- IHP follows the room temperature the thermostat measures (`current_temperature`) from the start of the preheat. The room **arrives** at the first reading within one sensor step (**0.1 °C**) of its target. A room sensor reports when its value changes, so that reading is when the room got there: no time between two readings is guessed. The smoothed temperature the anticipation reads (VTherm's `ema_temp`) is not used here, as it lags the room.
 - The **arrival error** is the arrival minus the slot time: **negative = early**, **positive = late**.
 - A room still short of its target at the slot is watched for up to **60 minutes** after it, so a late arrival is measured. A room still short after that is counted as at least 60 minutes late (more when its remaining gap, divided by the slope in effect, says so). Errors are capped at 6 hours.
 - The measurement survives a Home Assistant restart.
