@@ -46,20 +46,22 @@ class ArrivalContext:
     slope: float = 1.0
     driven: bool = True
     next_slot_id: str | None = None
+    reader: Mock = field(default_factory=Mock)
     tracker: TrackPreheatArrivalUseCase | None = None
 
     def build(self) -> TrackPreheatArrivalUseCase:
-        reader = Mock()
-        reader.is_heating_disturbed.return_value = False
-        self.tracker = TrackPreheatArrivalUseCase(self.store, reader, lambda: self.now, 30)
+        self.reader.is_heating_disturbed.return_value = False
+        self.tracker = TrackPreheatArrivalUseCase(self.store, self.reader, lambda: self.now, 30)
         return self.tracker
 
     def cycle(self, at: datetime, temperature: float | None) -> None:
+        """Run one anticipation cycle, the room sensor reading ``temperature``."""
         assert self.tracker is not None and self.slot is not None
         self.now = at
+        self.reader.get_measured_temperature.return_value = temperature
         driven = self.slot if self.driven and at < self.slot.target_time else None
         next_id = self.next_slot_id if at < self.slot.target_time else OTHER_SLOT_ID
-        asyncio.run(self.tracker.follow(driven, next_id, temperature, self.slope, True))
+        asyncio.run(self.tracker.follow(driven, next_id, self.slope, True))
 
     def confidence(self) -> PredictionConfidence:
         assert self.tracker is not None

@@ -155,6 +155,41 @@ def test_get_target_temperature_returns_none_on_invalid_value(
     assert reader.get_target_temperature() is None
 
 
+def test_get_measured_temperature_reads_the_sensor_not_the_smoothed_value(
+    mock_hass: Mock, recorder_queue: RecorderAccessQueue
+) -> None:
+    """The arrival is measured on what the sensor saw, not on VTherm's ema_temp (#359)."""
+    vtherm_state = _make_state(
+        state_value="heat", attributes={"current_temperature": 20.0, "ema_temp": 19.8}
+    )
+    mock_hass.states.get.return_value = vtherm_state
+
+    reader = HAClimateDataReader(mock_hass, recorder_queue, "climate.vtherm")
+
+    assert reader.get_measured_temperature() == 20.0
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        None,
+        _make_state(state_value="unavailable", attributes={"current_temperature": 20.0}),
+        _make_state(state_value="heat", attributes={}),
+        _make_state(state_value="heat", attributes={"current_temperature": "bad"}),
+    ],
+    ids=["missing", "unavailable", "no_attribute", "not_a_number"],
+)
+def test_get_measured_temperature_returns_none_without_a_reading(
+    mock_hass: Mock, recorder_queue: RecorderAccessQueue, state: Mock | None
+) -> None:
+    """No measured temperature when the climate cannot give a number."""
+    mock_hass.states.get.return_value = state
+
+    reader = HAClimateDataReader(mock_hass, recorder_queue, "climate.vtherm")
+
+    assert reader.get_measured_temperature() is None
+
+
 def test_is_heating_active_false_when_at_or_above_target(
     mock_hass: Mock, recorder_queue: RecorderAccessQueue
 ) -> None:

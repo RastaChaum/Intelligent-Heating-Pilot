@@ -163,6 +163,20 @@ class HAClimateDataReader(IClimateDataReader, IHistoricalDataAdapter):
         except (ValueError, TypeError):
             return None
 
+    def get_measured_temperature(self) -> float | None:
+        """Get the climate's ``current_temperature``, the raw sensor reading.
+
+        Reads real-time state (does NOT use RecorderAccessQueue).
+
+        Returns:
+            The measured room temperature in Celsius, or ``None`` when the climate entity
+            is unavailable or its reading is missing or not a number.
+        """
+        state = self._hass.states.get(self._climate_entity_id)
+        if state is None or state.state in _UNAVAILABLE_STATES:
+            return None
+        return self._safe_float(get_climate_attribute(state, "current_temperature"))
+
     def read_climate_snapshot(self) -> ClimateSnapshot | None:
         """Read the climate's requested state now.
 

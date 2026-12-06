@@ -15,7 +15,6 @@ from ..constants import (
 from ..value_objects.preheat_arrival import (
     ArrivalObservation,
     PreheatOutcome,
-    TemperatureReading,
 )
 
 _SECONDS_PER_MINUTE = 60.0
@@ -52,9 +51,10 @@ def climate_reports_disturbance(
 class ArrivalMeasurementService:
     """Turn the readings of a driven preheat into its arrival error.
 
-    The room arrives when it first comes within one sensor step of its target. The time is
-    interpolated between the last reading below that level and the first one at or above it:
-    with a sensor that reports hourly, taking the reading's own time would add up to an hour.
+    The room arrives when it first comes within one sensor step of its target, at the time of
+    the first reading at or above that level. A room sensor reports on change and holds its
+    value until the next report, so no time between two readings is supported by either:
+    interpolating across a 45-minute hold reported an on-time room 16 minutes late (#359).
     A room not arrived within the observation is late by at least the time it was watched
     after its slot; when the gap at the slot divided by the slope in effect says more, that
     figure is used. Stateless: every rule is a function of the observation and the time.
@@ -71,14 +71,12 @@ class ArrivalMeasurementService:
             observation: The preheat being measured.
 
         Returns:
-            The interpolated arrival; the first reading's time when the room was already there.
+            The time of the first reading at or above the arrival level.
         """
         level = self.arrival_level(observation)
-        previous: TemperatureReading | None = None
         for reading in observation.readings:
             if reading.temperature >= level - TEMP_FLOAT_TOLERANCE_C:
-                return self._interpolate(previous, reading, level)
-            previous = reading
+                return reading.time
         return None
 
     def has_arrived(self, observation: ArrivalObservation) -> bool:
@@ -185,17 +183,6 @@ class ArrivalMeasurementService:
     @staticmethod
     def _observation_end(observation: ArrivalObservation) -> datetime:
         return observation.slot_time + timedelta(minutes=ARRIVAL_OBSERVATION_AFTER_SLOT_MINUTES)
-
-    @staticmethod
-    def _interpolate(
-        previous: TemperatureReading | None, reading: TemperatureReading, level: float
-    ) -> datetime:
-        """Return when the room crossed the level, linearly between two readings."""
-        if previous is None or reading.temperature <= previous.temperature:
-            return reading.time
-        share = (level - previous.temperature) / (reading.temperature - previous.temperature)
-        share = max(0.0, min(1.0, share))
-        return previous.time + (reading.time - previous.time) * share
 
     @staticmethod
     def _minutes(delta: timedelta) -> float:
