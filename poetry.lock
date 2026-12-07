@@ -4295,14 +4295,14 @@ crypto = ["cryptography (>=3.4.0)"]
 
 [[package]]
 name = "pylint"
-version = "4.1.4"
+version = "4.1.5"
 description = "python code static checker"
 optional = false
 python-versions = ">=3.10.0"
 groups = ["dev"]
 files = [
-    {file = "pylint-4.1.4-py3-none-any.whl", hash = "sha256:b39fcc762ec4a7fe385d01b8e170fd996847297cdc0e3850bdda1435c74cfd95"},
-    {file = "pylint-4.1.4.tar.gz", hash = "sha256:4c9176dc6c9f1b98b742195f01899b290369d5a27b4b41d1014c17f2f96b26f1"},
+    {file = "pylint-4.1.5-py3-none-any.whl", hash = "sha256:37de19e5e6c853c832ca6e7a619cecf4ba595fd4e27a4bbc576e8f29a09dcd8d"},
+    {file = "pylint-4.1.5.tar.gz", hash = "sha256:e6f1b42eefe7ac926ea0eb50f9528466610e6d77144a3e32357b992aa1adc6d5"},
 ]
 
 [package.dependencies]
@@ -5876,14 +5876,14 @@ files = [
 
 [[package]]
 name = "vtherm-api"
-version = "0.13.1"
+version = "0.14.1"
 description = "The API of the Versatile Thermostat integration for Home Assistant"
 optional = false
 python-versions = ">=3.13"
 groups = ["dev"]
 files = [
-    {file = "vtherm_api-0.13.1-py3-none-any.whl", hash = "sha256:48e14d46a9050ccce164a2bfb88150136321ba62c50da33ef37754f1b59e18d3"},
-    {file = "vtherm_api-0.13.1.tar.gz", hash = "sha256:f6d1d30d0cd980fa3820bf25ddf47ed017a6ccc77bdf80e71a886b8bc114b4a0"},
+    {file = "vtherm_api-0.14.1-py3-none-any.whl", hash = "sha256:e035ab2baff074e69f507a715c5bde7887ee3cbff1b623b60b190f123c1bf9e8"},
+    {file = "vtherm_api-0.14.1.tar.gz", hash = "sha256:26d184fd8f1d0cd123246cae782ea01ca84a0ff7ecf3892a31a72c2f98ecfe9e"},
 ]
 
 [package.extras]
