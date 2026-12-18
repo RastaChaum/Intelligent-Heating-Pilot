@@ -346,7 +346,9 @@ class HAClimateDataReader(IClimateDataReader, IHistoricalDataAdapter):
                     HistoricalMeasurement(
                         timestamp=timestamp,
                         value=value,
-                        attributes=attributes,
+                        attributes=self._with_hvac_mode_fallback(
+                            attributes, record, entity_id_from_record
+                        ),
                         entity_id=entity_id_from_record,
                     )
                 )
@@ -459,7 +461,9 @@ class HAClimateDataReader(IClimateDataReader, IHistoricalDataAdapter):
                         HistoricalMeasurement(
                             timestamp=timestamp,
                             value=value,
-                            attributes=slim_attributes,
+                            attributes=self._with_hvac_mode_fallback(
+                                slim_attributes, record, entity_id_from_record
+                            ),
                             entity_id=entity_id_from_record,
                         )
                     )
@@ -484,6 +488,20 @@ class HAClimateDataReader(IClimateDataReader, IHistoricalDataAdapter):
     # ------------------------------------------------------------------
     # Private helper methods
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _with_hvac_mode_fallback(
+        attributes: dict[str, Any],
+        record: dict[str, Any],
+        entity_id: str,
+    ) -> dict[str, Any]:
+        """Populate hvac_mode from record['state'] for standard climate entities."""
+        if "hvac_mode" in attributes or not entity_id.startswith("climate."):
+            return attributes
+        record_state = record.get("state")
+        if isinstance(record_state, str) and record_state not in _UNAVAILABLE_STATES:
+            return {**attributes, "hvac_mode": record_state}
+        return attributes
 
     @staticmethod
     def _parse_timestamp(record: dict[str, Any]) -> datetime:
