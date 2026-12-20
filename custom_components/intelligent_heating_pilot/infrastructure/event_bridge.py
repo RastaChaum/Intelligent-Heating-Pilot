@@ -362,7 +362,12 @@ class HAEventBridge:
             return True
 
         # Core schedule fields – any difference is significant
-        for key in ("next_schedule_time", "next_target_temperature", "scheduler_entity"):
+        for key in (
+            "next_schedule_time",
+            "next_target_temperature",
+            "scheduler_entity",
+            "prediction_confidence",
+        ):
             if new_data.get(key) != last.get(key):
                 return True
 
@@ -487,6 +492,7 @@ class HAEventBridge:
                 "current_temp": anticipation_data.get("current_temp"),
                 "learned_heating_slope": anticipation_data.get("learned_heating_slope"),
                 "confidence_level": anticipation_data.get("confidence_level"),
+                "prediction_confidence": anticipation_data.get("prediction_confidence"),
                 "scheduler_entity": anticipation_data.get("scheduler_entity"),
                 "humidity": anticipation_data.get("humidity"),
                 "cloud_coverage": anticipation_data.get("cloud_coverage"),
@@ -502,7 +508,9 @@ class HAEventBridge:
                 "anticipation_minutes": None,
                 "current_temp": anticipation_data.get("current_temp"),
                 "learned_heating_slope": anticipation_data.get("learned_heating_slope"),
-                "confidence_level": None,
+                # Measured on past preheats: it does not depend on a next slot (#301)
+                "confidence_level": anticipation_data.get("confidence_level"),
+                "prediction_confidence": anticipation_data.get("prediction_confidence"),
                 "scheduler_entity": None,
                 "humidity": anticipation_data.get("humidity"),
                 "cloud_coverage": anticipation_data.get("cloud_coverage"),

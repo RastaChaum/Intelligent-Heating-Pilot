@@ -7,22 +7,21 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from ..constants import (
-    BASE_HIGH_CONFIDENCE,
-    BASE_LOW_CONFIDENCE,
-    BASE_MEDIUM_CONFIDENCE,
     CLOUD_COVERAGE_FACTOR,
-    CONFIDENCE_BOOST_PER_SENSOR,
     DEFAULT_ANTICIPATION_BUFFER,
-    HIGH_CONFIDENCE_SLOPE,
     HUMIDITY_FACTOR,
     HUMIDITY_REFERENCE,
     MAX_ANTICIPATION_TIME,
-    MEDIUM_CONFIDENCE_SLOPE,
     MIN_ANTICIPATION_TIME,
 )
 from ..value_objects import DaylightPeriod, PredictionResult
 
 _LOGGER = logging.getLogger(__name__)
+
+# A computed prediction is valid; one that cannot be computed is not. How often predictions
+# get the room to its target on time is measured on the preheats IHP drove (#301), not here.
+VALID_PREDICTION = 1.0
+INVALID_PREDICTION = 0.0
 
 
 class PredictionService:
@@ -68,7 +67,8 @@ class PredictionService:
                 a late one.
 
         Returns:
-            Prediction result with start time and confidence
+            Prediction result with start time; its ``confidence_level`` only says whether the
+            prediction could be computed (1.0) or not (0.0)
         """
         # Handle missing current temperature. DEBUG only: the environment reader
         # already warns when a temperature disappears after having been seen, and a
@@ -78,7 +78,7 @@ class PredictionService:
             return PredictionResult(
                 anticipated_start_time=target_time,
                 estimated_duration_minutes=0.0,
-                confidence_level=0.0,
+                confidence_level=INVALID_PREDICTION,
                 learned_heating_slope=learned_slope,
             )
 
@@ -95,7 +95,7 @@ class PredictionService:
             return PredictionResult(
                 anticipated_start_time=target_time,
                 estimated_duration_minutes=0.0,
-                confidence_level=1.0,
+                confidence_level=VALID_PREDICTION,
                 learned_heating_slope=learned_slope,
             )
 
@@ -109,7 +109,7 @@ class PredictionService:
             return PredictionResult(
                 anticipated_start_time=target_time,
                 estimated_duration_minutes=0.0,
-                confidence_level=0.0,
+                confidence_level=INVALID_PREDICTION,
                 learned_heating_slope=learned_slope or 0,
             )
 
@@ -132,24 +132,20 @@ class PredictionService:
         # Calculate anticipated start time
         anticipated_start = target_time - timedelta(minutes=anticipation_minutes)
 
-        # Calculate confidence level based on slope and available environmental data
-        confidence = self._calculate_confidence(learned_slope, humidity)
-
         _LOGGER.debug(
             "Prediction: ΔT=%.1f°C, slope=%.2f°C/h, dead_time=%.1f min, correction=%.2f, "
-            "duration=%.1f min, confidence=%.2f",
+            "duration=%.1f min",
             temp_delta,
             learned_slope,
             dead_time_minutes,
             correction_factor,
             anticipation_minutes,
-            confidence,
         )
 
         return PredictionResult(
             anticipated_start_time=anticipated_start,
             estimated_duration_minutes=anticipation_minutes,
-            confidence_level=confidence,
+            confidence_level=VALID_PREDICTION,
             learned_heating_slope=learned_slope,
         )
 
@@ -241,40 +237,3 @@ class PredictionService:
             )
 
         return correction_factor
-
-    def _calculate_confidence(
-        self,
-        learned_slope: float,
-        humidity: float | None,
-    ) -> float:
-        """Calculate confidence level in the prediction.
-
-        Confidence is based on:
-        - Slope validity (higher slope = better learning)
-        - Available environmental data used by the prediction
-
-        Args:
-            learned_slope: Learned heating slope in °C/hour
-            humidity: Indoor humidity (if available)
-
-        Returns:
-            Confidence level between 0.0 and 1.0
-        """
-        # Base confidence from slope validity
-        if learned_slope > HIGH_CONFIDENCE_SLOPE:
-            confidence = BASE_HIGH_CONFIDENCE
-        elif learned_slope > MEDIUM_CONFIDENCE_SLOPE:
-            confidence = BASE_MEDIUM_CONFIDENCE
-        else:
-            confidence = BASE_LOW_CONFIDENCE
-
-        # Adjust confidence based on available environmental data
-        data_availability = 0
-        if humidity is not None:
-            data_availability += 1
-
-        # Increase confidence slightly with more environmental data
-        confidence += data_availability * CONFIDENCE_BOOST_PER_SENSOR
-
-        # Cap at 1.0
-        return min(1.0, confidence)

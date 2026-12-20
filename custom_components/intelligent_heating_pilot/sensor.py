@@ -537,11 +537,11 @@ class IntelligentHeatingPilotNextScheduleHmsSensor(IntelligentHeatingPilotSensor
 
 
 class IntelligentHeatingPilotPredictionConfidenceSensor(IntelligentHeatingPilotSensorBase):
-    """Sensor for prediction confidence level.
+    """Sensor for the prediction confidence.
 
-    Phase 4: New sensor to display domain prediction confidence (0.0-1.0).
-    This reflects the quality of the prediction based on learned data and
-    available environmental sensors.
+    How often the preheats IHP drove got the room to its target on time (#301), weighted
+    towards recent ones; unknown until one is measured. The attributes give the arrival
+    errors, so a user can tell a systematic bias from an odd morning.
     """
 
     _attr_name = "Prediction Confidence"
@@ -574,29 +574,30 @@ class IntelligentHeatingPilotPredictionConfidenceSensor(IntelligentHeatingPilotS
         return self._attributes
 
     def _handle_anticipation_result(self, data: dict) -> None:
-        """Handle new anticipation result."""
-        # Clear when no confidence level is available
+        """Handle new anticipation result: the confidence and its arrival statistics."""
+        statistics = data.get("prediction_confidence") or {}
+        self._attributes = {
+            **statistics,
+            ATTR_LEARNED_HEATING_SLOPE: data.get(ATTR_LEARNED_HEATING_SLOPE),
+            "anticipation_minutes": data.get("anticipation_minutes"),
+        }
         confidence = data.get("confidence_level")
         if confidence is None:
             if self._confidence is not None:
-                _LOGGER.info("Prediction confidence cleared (scheduler disabled or no timeslot)")
+                _LOGGER.info("Prediction confidence unknown: no measured preheat")
             self._confidence = None
-            self._attributes = {}
             return
 
         confidence_value = float(confidence)
         if confidence_value > 1.0:
             confidence_value = confidence_value / 100.0
+        if confidence_value != self._confidence:
+            _LOGGER.info(
+                "Prediction confidence updated: %.1f%% over %s measured preheats",
+                confidence_value * 100,
+                statistics.get("preheats_count"),
+            )
         self._confidence = confidence_value
-        self._attributes = {
-            ATTR_LEARNED_HEATING_SLOPE: data.get(ATTR_LEARNED_HEATING_SLOPE),
-            "anticipation_minutes": data.get("anticipation_minutes"),
-            "environmental_data_available": {
-                "humidity": data.get("humidity") is not None,
-                "cloud_coverage": data.get("cloud_coverage") is not None,
-            },
-        }
-        _LOGGER.info("Prediction confidence updated: %.1f%%", self._confidence * 100)
 
 
 class IntelligentHeatingPilotDeadTimeSensor(SensorEntity):

@@ -283,7 +283,18 @@ class TestHeatingApplicationResetLearning:
         await app_with_stale_caches.async_reset_learning()
 
         app_with_stale_caches._orchestrator.reset_all_learning_data.assert_awaited_once_with(
-            device_id=DEVICE_ID
+            device_id=DEVICE_ID, keep_arrivals=False
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_change_of_learning_mode_keeps_the_arrivals(
+        self, app_with_stale_caches: HeatingApplication
+    ) -> None:
+        """Relearning for another mode keeps the arrivals that compare the modes (#351)."""
+        await app_with_stale_caches.async_reset_learning(keep_arrivals=True)
+
+        app_with_stale_caches._orchestrator.reset_all_learning_data.assert_awaited_once_with(
+            device_id=DEVICE_ID, keep_arrivals=True
         )
 
     @pytest.mark.asyncio

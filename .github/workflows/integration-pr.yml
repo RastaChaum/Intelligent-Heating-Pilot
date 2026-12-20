@@ -171,6 +171,7 @@ jobs:
         run: |
           poetry install --no-interaction
           poetry run pytest tests/ -v
+          node --test tests/frontend/*.test.mjs
 
       - name: Summary comment
         if: always() && steps.source.outputs.kind == 'integration'

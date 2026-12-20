@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from ...domain.value_objects.slot_action import SlotAction
+from .slot_time import parse_slot_start
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -207,7 +208,7 @@ class HANativeScheduleReader:
         state = self._hass.states.get(entity_id)
         if state is None or state.state != "off":
             return None
-        start = self._parse_event(state.attributes.get("next_event"))
+        start = parse_slot_start(state.attributes.get("next_event"))
         if start is None:
             return None
         action = (
@@ -216,17 +217,6 @@ class HANativeScheduleReader:
             else None
         )
         return NativeSlot(start=start, action=action)
-
-    @staticmethod
-    def _parse_event(value: Any) -> datetime | None:
-        parsed = (
-            value
-            if isinstance(value, datetime)
-            else (dt_util.parse_datetime(str(value)) if value else None)
-        )
-        if parsed is None:
-            return None
-        return parsed if parsed.tzinfo is not None else dt_util.as_local(parsed)
 
     async def _fetch(self, entity_id: str) -> dict[str, Any] | None:
         try:

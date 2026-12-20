@@ -42,19 +42,89 @@ PLATEAU_MIN_DURATION_MINUTES = 60
 # Absorbs floating-point error when comparing a temperature difference with a threshold
 # (18.2 - 18.0 is 0.19999999999999929); far below any sensor resolution.
 TEMP_FLOAT_TOLERANCE_C = 1e-6
+# A cycle that starts less than REGULATION_MAX_START_GAP_C below its target and never ends
+# its dead time is a regulation pulse: a TPI thermostat holding the room a few tenths below
+# its target heats in short pulses, each of which starts a cycle with nothing to preheat.
+# Above the static error of a TPI thermostat, below the gap of a preheat from an eco
+# setpoint (#345).
+REGULATION_MAX_START_GAP_C = 0.5
+
+# Cycle identification from the temperature response (#351): the rise_fit detection mode.
+# A rise is anchored on the start of a heating demand and followed until the room reaches its
+# target; dead time and slope are then fitted on the whole rise instead of read from one reading.
+# Heating resumed after at least this long without heating anchors a rise: three times a usual
+# 10-minute TPI cycle, so the flapping of a regulating thermostat does not.
+RISE_ANCHOR_MIN_IDLE_MINUTES = 30
+# A reading at the target ends the rise only if no reading falls back below it within this
+# delay, so a single high outlier does not.
+RISE_TARGET_HOLD_MINUTES = 5
+# A rise that never reaches its target is followed this long after its anchor at most.
+RISE_HORIZON_MINUTES = MAX_ANTICIPATION_TIME
+# A load shedding is frequent and short: one ending within this delay is bridged, the rise goes
+# on and the shedding is left out of its heating time. A longer one ends the rise as disturbed.
+RISE_MAX_BRIDGED_SHEDDING_MINUTES = 15
+# A central load shedding often switches the heating mode off for a few minutes, many times
+# during a preheat. An off ending within this delay is bridged: the rise goes on, in clock time
+# since such offs recur during preheats, and heating back on is not a new demand. A longer off
+# (window open, heating switched off) ends the rise where it started.
+RISE_MAX_BRIDGED_OFF_MINUTES = 15
+# A setpoint lowered and raised back within this delay (a scheduler applying two slots in a row)
+# does not end the rise; one lowered for longer ends it when it was lowered.
+RISE_SETPOINT_DROP_DEBOUNCE_MINUTES = 2
+# Readings are resampled on this grid, last value held, before the fit.
+RISE_RESAMPLE_STEP_MINUTES = 1
+# Hinges are first searched on this coarser grid, then refined to the resampling step.
+RISE_HINGE_COARSE_STEP_MINUTES = 5
+# Shortest ramp, and shortest plateau after it, the fit may place.
+RISE_MIN_RAMP_MINUTES = 10
+RISE_MIN_PLATEAU_MINUTES = 15
+# Quality a fit needs for the rise to be learnable: enough readings, residuals within sensor
+# noise, a model explaining most of the variation and a rise of more than one sensor step.
+RISE_MIN_READINGS = 3
+RISE_MAX_RMSE_C = 0.15
+RISE_MIN_R_SQUARED = 0.5
+RISE_MIN_AMPLITUDE_C = 0.2
+# Lower bound of the residual level when comparing models: a staircase of rounded readings can
+# be fitted almost exactly, which would make the log-likelihood diverge.
+RISE_RMSE_FLOOR_C = 0.02
+# A slope this many times the reference slope is implausible: heat from the sun or cooking
+# inflated it (until #310 removes it). The reference needs this many learnable rises.
+RISE_IMPLAUSIBLE_SLOPE_RATIO = 3.0
+RISE_PLAUSIBILITY_MIN_REFERENCES = 3
 
 # Environmental correction factors
 HUMIDITY_REFERENCE = 50.0  # Reference humidity percentage
 HUMIDITY_FACTOR = 0.002  # Impact factor per humidity percentage point
 CLOUD_COVERAGE_FACTOR = 0.001  # Solar gain factor per cloud coverage percentage
 
-# Confidence thresholds
-HIGH_CONFIDENCE_SLOPE = 1.5  # Slope threshold for high confidence (°C/h)
-MEDIUM_CONFIDENCE_SLOPE = 0.5  # Slope threshold for medium confidence (°C/h)
-BASE_HIGH_CONFIDENCE = 0.9  # Base confidence with good slope
-BASE_MEDIUM_CONFIDENCE = 0.75  # Base confidence with medium slope
-BASE_LOW_CONFIDENCE = 0.6  # Base confidence with low slope
-CONFIDENCE_BOOST_PER_SENSOR = 0.05  # Confidence increase per environmental sensor
+# Prediction confidence: how often a driven preheat got the room to its target on time (#301).
+# The room has arrived once it is within one sensor step of its target: most room sensors
+# report in 0.1 °C steps, and a value one step below cannot be told apart from the target.
+ARRIVAL_SENSOR_STEP_C = 0.1
+# An arrival within this many minutes of the slot is on time. A slow room gets the time one
+# sensor step takes at its slope instead, when longer: 0.1 °C at 0.3 °C/h is 20 minutes.
+ARRIVAL_TOLERANCE_MINUTES = 15.0
+# A room not arrived at its slot is watched this long after it, so that a late arrival is
+# measured rather than guessed from a slope that may be the very cause of the delay.
+ARRIVAL_OBSERVATION_AFTER_SLOT_MINUTES = 60.0
+# Arrival errors are capped at the longest anticipation, so one odd morning cannot swamp the mean.
+ARRIVAL_ERROR_LIMIT_MINUTES = float(MAX_ANTICIPATION_TIME)
+# Each measured preheat scores on a bell curve of its arrival error: 100 % on the slot, 50 % at
+# the half-width, close to 0 % beyond twice it. The half-width is 30 minutes for the nominal
+# tolerance, and grows with it for a slow room (a sensor step cannot be timed closer).
+ARRIVAL_SCORE_HALF_WIDTH_MINUTES = 30.0
+# The bell is slightly asymmetric: the side the priority cares about more is narrower by this
+# factor, the other one wider. With comfort first, a late room scores 50 % at 24 minutes and
+# an early one at 37.5 minutes; an economy priority swaps them.
+ARRIVAL_SCORE_ASYMMETRY = 1.25
+# A measured preheat weighs half as much every this many days: recent learning matters more.
+ARRIVAL_WEIGHT_HALF_LIFE_DAYS = 7.0
+# Below this many measured preheats the confidence is scaled down: one preheat on time is
+# luck, not proof (one preheat gives at most 20 %).
+ARRIVAL_FULL_CONFIDENCE_PREHEATS = 5
+# Readings kept for the preheat being measured: a value changes every 0.1 °C, so this covers
+# the longest anticipation of any room, and bounds the storage when a sensor flickers.
+ARRIVAL_MAX_READINGS = 300
 
 # Scheduler action verification
 # Absorbs floating-point representation noise only (VTherm's own step is 0.1-0.5°C);

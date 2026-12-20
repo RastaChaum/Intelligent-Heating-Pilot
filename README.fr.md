@@ -91,6 +91,7 @@ Paramètres → Appareils et services → + Ajouter une intégration
 - ✅ **Préchauffage via HACS Scheduler** - Déclenche le prochain créneau en avance, en respectant les conditions du planificateur ; plusieurs planificateurs par appareil
 - ✅ **Climate Scheduler et plannings natifs** - IHP applique lui-même l'action du prochain nœud ou bloc à votre thermostat (plannings natifs : activez le pilotage direct, le preset ou la température vient des données de chaque bloc), et le remet comme avant si le préchauffage est annulé et que personne n'y a touché entre-temps
 - ✅ **Sources de réveil** - Donnez à un appareil la prochaine alarme de votre téléphone (ou toute entité date-heure) : IHP préchauffe pour que la pièce soit prête à cette heure, peut prendre la cible dans votre planning, et peut remettre le thermostat comme avant ensuite
+- ✅ **Carte Lovelace** - État, chronologie, pente apprise par heure et tous les cycles de chauffe d'un appareil, avec l'exclusion en un clic des mauvais cycles et des cycles enregistrés dans un ancien format ; fournie avec l'intégration
 - ✅ **Service de calcul** - `calculate_anticipated_start_time` pour vos propres automatisations, avec ou sans planificateur
 - ✅ **Source extérieure** - Capteur extérieur ou entité `weather.*`, enregistrée avec chaque cycle de chauffe
 - ✅ **Cache incrémental** - Réduit la charge de la base de données de HA pour l'apprentissage à long terme
@@ -115,6 +116,7 @@ Paramètres → Appareils et services → + Ajouter une intégration
 | **Installation** | [Guide d'installation](docs/users/INSTALLATION.md) - HACS ou installation manuelle |
 | **Configuration** | [Guide de configuration](docs/users/CONFIGURATION.md) - Choix des entités et options |
 | **Comprendre** | [Fonctionnement d'IHP](docs/users/HOW_IT_WORKS.md) - Détection des cycles et prédiction |
+| **Tableau de bord** | [La carte IHP](docs/users/CARD.md) (en anglais) - Ce qu'IHP a appris, et de quels cycles |
 | **Problèmes** | [Dépannage](docs/users/TROUBLESHOOTING.md) - Problèmes courants et solutions |
 | **Contributeurs** | [Guide de contribution](docs/contributors/CONTRIBUTING.md) - Workflow de développement et standards |
 | **Hub de documentation** | [docs/README.md](docs/README.md) - Toute la documentation utilisateurs, contributeurs et mainteneurs |

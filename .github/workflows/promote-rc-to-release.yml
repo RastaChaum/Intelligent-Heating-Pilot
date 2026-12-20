@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked] pushes the CHANGELOG branch and merges it into integration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # zizmor: ignore[artipacked] pushes the CHANGELOG branch
         with:
           ref: main
           fetch-depth: 0
@@ -134,6 +134,52 @@ jobs:
             git push origin ":refs/tags/$tag" 2>/dev/null || true
           done
 
+      # GitHub closes an issue from "Closes #N" only when the pull request
+      # targets the default branch. Fix and feature PRs target integration, so
+      # their issues stayed open after a release (0.8.1). The PRs this release
+      # brings to main are read from its merge commit, and the issues they
+      # close (keyword in the body, or linked in the PR's Development panel)
+      # are closed here. A failure only warns: the release is already out.
+      - name: Close the issues fixed by this release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_PR: ${{ github.event.pull_request.number }}
+        run: |
+          source scripts/release-gates.sh
+
+          PRS=$(git log --format=%s "${MERGE_SHA}^1..${MERGE_SHA}" \
+            | merged_pr_numbers | grep -vx "$RELEASE_PR" || true)
+          ISSUES=$(for pr in $PRS; do
+              gh pr view "$pr" --json body,closingIssuesReferences \
+                --jq '(.body // ""), (.closingIssuesReferences[] | "Closes #\(.number)")' \
+                || echo "::warning::Could not read PR #$pr" >&2
+            done | closing_issue_numbers)
+
+          if [ -z "$ISSUES" ]; then
+            echo "ℹ️ No issue closed by the PRs of this release"
+            exit 0
+          fi
+
+          for issue in $ISSUES; do
+            STATE=$(gh api "repos/$GH_REPO/issues/$issue" \
+              --jq 'if .pull_request then "a pull request" else .state end' 2>/dev/null || echo "not found")
+            if [ "$STATE" != "open" ]; then
+              echo "ℹ️ #$issue: $STATE, left as is"
+              continue
+            fi
+            if gh issue close "$issue" --reason completed \
+              --comment "Released in [${TAG}](${SERVER_URL}/${GH_REPO}/releases/tag/${TAG})."; then
+              echo "✅ Closed #$issue (v${VERSION})"
+            else
+              echo "::warning::Could not close #$issue. Please close it manually."
+            fi
+          done
+
       # A PR opened with GITHUB_TOKEN does not trigger workflows, so its
       # validate-integration-pr check would never run (#195). When the
       # optional RELEASE_PR_TOKEN secret (a fine-grained PAT or GitHub App
@@ -223,23 +269,56 @@ jobs:
       # too, otherwise the released entries stay under [Unreleased] there and
       # reappear in the next release notes. The stamp commit itself is merged
       # (not re-applied), so the next integration -> main merge sees a common
-      # ancestor instead of two competing edits. integration only forbids
-      # deletion, so the merge is pushed directly.
-      - name: Merge CHANGELOG stamp into integration
+      # ancestor instead of two competing edits. integration requires the
+      # validate-pr check, so a direct push is refused (0.8.1): the same branch
+      # is proposed to integration in a second PR, opened with RELEASE_PR_TOKEN
+      # when set so its checks run, and set to auto-merge with a merge commit.
+      - name: Propose the CHANGELOG stamp to integration (via PR)
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           BRANCH="chore/changelog-v${VERSION}"
 
           if ! git ls-remote --heads origin "$BRANCH" | grep -q "$BRANCH"; then
-            echo "ℹ️ No $BRANCH branch on origin, nothing to merge into integration"
+            echo "ℹ️ No $BRANCH branch on origin, nothing to bring to integration"
             exit 0
           fi
 
           git fetch origin integration "$BRANCH"
-          git checkout -B changelog-integration origin/integration
-          git merge --no-edit "origin/$BRANCH" -m "chore: merge CHANGELOG for v$VERSION into integration"
-          git push origin HEAD:integration
+          if git merge-base --is-ancestor "origin/$BRANCH" origin/integration; then
+            echo "ℹ️ integration already contains $BRANCH"
+            exit 0
+          fi
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --base integration --json url --jq '.[0].url // empty' 2>/dev/null || true)
+          if [ -n "$EXISTING_PR" ]; then
+            PR_URL="$EXISTING_PR"
+            echo "ℹ️ Reusing existing PR: $PR_URL"
+          else
+            PR_BODY=$(printf '%s\n\n%s' \
+              "🤖 Brings the CHANGELOG stamp of v${VERSION} to \`integration\`." \
+              "This PR was created automatically by the **Promote RC to Release** workflow. It merges the same \`${BRANCH}\` branch as the PR to \`main\`, so the released entries leave \`[Unreleased]\` on \`integration\` too.")
+            PR_URL=$(GH_TOKEN="${PR_TOKEN:-$GITHUB_TOKEN}" gh pr create \
+              --title "chore: merge CHANGELOG for v$VERSION into integration" \
+              --body "$PR_BODY" \
+              --base integration \
+              --head "$BRANCH")
+            echo "✅ PR created: $PR_URL"
+            if [ -z "$PR_TOKEN" ]; then
+              echo "::notice::$PR_URL was opened with GITHUB_TOKEN, so its checks do not run. Close and reopen it to run them, or set the RELEASE_PR_TOKEN secret."
+            fi
+          fi
+
+          set +e
+          MERGE_OUTPUT=$(gh pr merge "$PR_URL" --auto --merge 2>&1)
+          MERGE_EXIT_CODE=$?
+          set -e
+          if [ "$MERGE_EXIT_CODE" -ne 0 ]; then
+            echo "$MERGE_OUTPUT"
+            echo "::warning::Auto-merge could not be enabled for $PR_URL. Please merge it manually."
+          fi
 
       - name: Comment on PR
         env:
@@ -252,7 +331,7 @@ jobs:
           The release is now available to all users.
 
           **Next steps:**
-          1. Approve and merge the \`chore/changelog-v${VERSION}\` PR that stamps the release date on \`main\`
+          1. Approve and merge the two \`chore/changelog-v${VERSION}\` PRs that stamp the release date on \`main\` and \`integration\`
           2. On \`integration\`, bump the version in \`manifest.json\` and \`hacs.json\` for the next release
           3. Check that HACS detects the new release
           "

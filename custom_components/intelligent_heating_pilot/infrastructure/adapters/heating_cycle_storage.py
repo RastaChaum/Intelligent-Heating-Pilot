@@ -11,11 +11,13 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 
 from ...domain.interfaces import IHeatingCycleStorage
 from ...domain.value_objects import HeatingCycleCacheData
 from ...domain.value_objects.heating import HeatingCycle, TariffPeriodDetail
-from .base_ha_storage import BaseHAStorageAdapter
+from ...domain.value_objects.heating_rise import RiseFit, RiseVerdict
+from .base_ha_storage import STORAGE_VERSION, BaseHAStorageAdapter
 
 if TYPE_CHECKING:
     pass
@@ -27,6 +29,70 @@ STORAGE_KEY = "intelligent_heating_pilot_heating_cycle"
 
 # Default retention for cycles (days)
 DEFAULT_RETENTION_DAYS = 30
+
+# Minor version 2 (#367): days explored before the HVAC mode of a standard climate was
+# read from its state found no cycle on such a climate, and are explored again once.
+HEATING_CYCLE_STORAGE_MINOR_VERSION = 2
+
+
+def forget_explored_days_without_cycles(data: dict[str, Any]) -> dict[str, Any]:
+    """Forget the explored days of every device that has no stored cycle.
+
+    Before #367 a standard climate, which keeps its HVAC mode in its state, was read as
+    off: its history was explored and no cycle found. Forgetting those days has the next
+    extractions read them again, as after a learning reset. A device with no cycle has
+    nothing learned to lose; a device with cycles was read correctly and is left alone.
+
+    Args:
+        data: The stored data, per device id
+
+    Returns:
+        The data with an empty explored days list for each device without cycles
+    """
+    return {
+        device_id: (
+            {**device_data, "explored_dates": []}
+            if isinstance(device_data, dict) and not device_data.get("cycles")
+            else device_data
+        )
+        for device_id, device_data in data.items()
+    }
+
+
+class HeatingCycleStore(Store[dict[str, Any]]):
+    """Store of the heating cycles, migrating the data saved by older versions."""
+
+    def __init__(self, hass: HomeAssistant, key: str) -> None:
+        """Create the store at the current minor version.
+
+        Args:
+            hass: Home Assistant instance
+            key: The storage key, scoped to the config entry
+        """
+        super().__init__(
+            hass, STORAGE_VERSION, key, minor_version=HEATING_CYCLE_STORAGE_MINOR_VERSION
+        )
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Migrate data saved by an older version; Home Assistant then saves the result.
+
+        Args:
+            old_major_version: Major version of the stored data
+            old_minor_version: Minor version of the stored data
+            old_data: The stored data, per device id
+
+        Returns:
+            The data in the current version
+        """
+        if old_minor_version < HEATING_CYCLE_STORAGE_MINOR_VERSION:
+            _LOGGER.info("Reading again the history explored with no cycle found (#367)")
+            return forget_explored_days_without_cycles(old_data)
+        return old_data
 
 
 class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleStorage):
@@ -62,6 +128,17 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             entry_id,
             retention_days,
         )
+
+    def _create_store(self, key: str) -> Store[Any]:
+        """Create the cycle store, which migrates the data saved by older versions.
+
+        Args:
+            key: The storage key, scoped to the config entry
+
+        Returns:
+            The heating cycle Store
+        """
+        return HeatingCycleStore(self._hass, key)
 
     def _get_default_data(self) -> dict[str, Any]:
         """Return default data structure for heating cycle storage.
@@ -444,6 +521,10 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
                 else None
             ),
             "plateau_start_temp": cycle.plateau_start_temp,
+            "fit": _fit_to(cycle.fit),
+            "identification_verdict": (
+                cycle.identification_verdict.value if cycle.identification_verdict else None
+            ),
         }
 
         # Serialize tariff details if present
@@ -531,8 +612,50 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             # their slope measured up to the cycle end
             plateau_start_time=self._parse_optional_datetime(cycle_dict.get("plateau_start_time")),
             plateau_start_temp=cycle_dict.get("plateau_start_temp"),
+            # Only cycles detected from the temperature response carry them (#351)
+            fit=_fit_from(cycle_dict.get("fit")),
+            identification_verdict=(
+                RiseVerdict(cycle_dict["identification_verdict"])
+                if cycle_dict.get("identification_verdict")
+                else None
+            ),
         )
 
     def _parse_optional_datetime(self, dt_string: str | None) -> datetime | None:
         """Parse an optional ISO datetime string; None stays None."""
         return self._parse_datetime(dt_string) if dt_string else None
+
+
+def _fit_to(fit: RiseFit | None) -> dict[str, Any] | None:
+    """The fitted model of a rise-fit cycle, as stored (#351)."""
+    if fit is None:
+        return None
+    return {
+        "dead_time_minutes": fit.dead_time_minutes,
+        "slope_per_hour": fit.slope_per_hour,
+        "pre_slope_per_hour": fit.pre_slope_per_hour,
+        "plateau_minutes": fit.plateau_minutes,
+        "start_level": fit.start_level,
+        "rmse": fit.rmse,
+        "r_squared": fit.r_squared,
+        "grid_points": fit.grid_points,
+        "span_minutes": fit.span_minutes,
+    }
+
+
+def _fit_from(raw: dict[str, Any] | None) -> RiseFit | None:
+    """The fitted model of a stored rise-fit cycle; None for a threshold cycle."""
+    if not raw:
+        return None
+    plateau = raw.get("plateau_minutes")
+    return RiseFit(
+        dead_time_minutes=float(raw["dead_time_minutes"]),
+        slope_per_hour=float(raw["slope_per_hour"]),
+        pre_slope_per_hour=float(raw["pre_slope_per_hour"]),
+        plateau_minutes=float(plateau) if plateau is not None else None,
+        start_level=float(raw["start_level"]),
+        rmse=float(raw["rmse"]),
+        r_squared=float(raw["r_squared"]),
+        grid_points=int(raw["grid_points"]),
+        span_minutes=float(raw["span_minutes"]),
+    )

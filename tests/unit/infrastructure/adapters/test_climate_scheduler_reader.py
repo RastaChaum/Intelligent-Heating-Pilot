@@ -52,6 +52,16 @@ class TestNextNode:
 
         assert start == datetime(2026, 11, 16, 18, 0, tzinfo=PARIS).astimezone(start.tzinfo)
 
+    @pytest.mark.usefixtures("home_in_paris")
+    def test_a_utc_next_trigger_is_read_on_the_home_clock(self) -> None:
+        """The slot's contextual hour is the home's, as for the learned cycles (#365)."""
+        attrs = {**_attrs([_temp(CLIMATE, 21.0)], 0), "next_trigger": "2026-12-16T14:30:00+00:00"}
+
+        start, _ = _read(attrs)
+
+        assert start is not None
+        assert (start.hour, start.minute) == (15, 30)
+
     def test_a_temperature_node_is_a_temperature_action(self) -> None:
         _, action = _read(_attrs([_temp(CLIMATE, 18.0), _temp(CLIMATE, 21.0)], 1))
 

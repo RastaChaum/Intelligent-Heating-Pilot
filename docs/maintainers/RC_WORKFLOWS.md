@@ -35,7 +35,7 @@ This document describes the GitHub Actions workflows used to prepare, increment,
 
 - Trigger: merge from `integration` into `main`
 - Purpose: promote an accepted RC to a stable release
-- Main actions: require an RC for the `manifest.json` version, publish the stable GitHub release and its tag, delete the RC pre-releases, open the `chore/changelog-vX.Y.Z` PR stamping the CHANGELOG on `main`, and merge that stamp into `integration`
+- Main actions: require an RC for the `manifest.json` version, publish the stable GitHub release and its tag, delete the RC pre-releases, close the issues the released PRs close (`Closes #N`), and open the `chore/changelog-vX.Y.Z` PRs stamping the CHANGELOG on `main` and on `integration`
 
 ## Typical Flow
 

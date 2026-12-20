@@ -66,15 +66,40 @@ class TestPredictionConfidenceSensor:
         confidence_sensor._handle_anticipation_result({"confidence_level": None})
         assert confidence_sensor.native_value is None
 
-    def test_environmental_data_reflects_payload(
+    def test_arrival_statistics_become_attributes(
         self, confidence_sensor: IntelligentHeatingPilotPredictionConfidenceSensor
     ) -> None:
-        """Environmental availability follows the humidity / cloud values of the event."""
+        """The arrival errors of measured preheats are shown with the confidence (#301)."""
+        statistics = {
+            "preheats_count": 5,
+            "within_tolerance_count": 4,
+            "median_error_minutes": 3.0,
+            "mean_error_minutes": 7.2,
+            "mean_absolute_error_minutes": 14.0,
+            "last_error_minutes": -5.0,
+            "tolerance_minutes": 15.0,
+        }
+
         confidence_sensor._handle_anticipation_result(
-            {"confidence_level": 0.5, "humidity": 45.0, "cloud_coverage": None}
+            {"confidence_level": 0.8, "prediction_confidence": statistics}
         )
 
-        assert confidence_sensor.extra_state_attributes["environmental_data_available"] == {
-            "humidity": True,
-            "cloud_coverage": False,
-        }
+        attributes = confidence_sensor.extra_state_attributes
+        assert confidence_sensor.native_value == 80.0
+        assert {k: attributes[k] for k in statistics} == statistics
+        assert "environmental_data_available" not in attributes
+
+    def test_nothing_measured_is_unknown_with_a_zero_count(
+        self, confidence_sensor: IntelligentHeatingPilotPredictionConfidenceSensor
+    ) -> None:
+        """Without a measured preheat the state is unknown, whatever the slope (#301)."""
+        confidence_sensor._handle_anticipation_result(
+            {
+                "confidence_level": None,
+                "learned_heating_slope": 2.0,
+                "prediction_confidence": {"preheats_count": 0},
+            }
+        )
+
+        assert confidence_sensor.native_value is None
+        assert confidence_sensor.extra_state_attributes["preheats_count"] == 0

@@ -64,9 +64,22 @@ class BaseHAStorageAdapter(ABC, Generic[TData]):
             # Use class name as storage key (e.g., HALhsStorage -> ha_lhs_storage)
             storage_key = self.__class__.__name__.lower()
 
-        # Initialize Store
-        self._store: Store[Any] = Store(hass, STORAGE_VERSION, f"{storage_key}_{entry_id}")
+        self._store: Store[Any] = self._create_store(f"{storage_key}_{entry_id}")
         self._data: TData = self._get_default_data()
+
+    def _create_store(self, key: str) -> Store[Any]:
+        """Create the Home Assistant Store that holds this adapter's data.
+
+        Overridden by an adapter whose stored data must be migrated when its content changes
+        meaning: Home Assistant runs the migration of a Store once, on loading older data.
+
+        Args:
+            key: The storage key, scoped to the config entry
+
+        Returns:
+            The Store for this adapter
+        """
+        return Store(self._hass, STORAGE_VERSION, key)
 
     @abstractmethod
     def _get_default_data(self) -> TData:

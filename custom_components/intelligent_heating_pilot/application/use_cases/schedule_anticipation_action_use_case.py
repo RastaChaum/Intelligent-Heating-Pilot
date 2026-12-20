@@ -31,7 +31,7 @@ class ScheduleAnticipationActionUseCase:
 
     This use case encapsulates the complex logic for:
     1. Checking scheduler state
-    2. Handling revert logic when anticipated start is postponed significantly
+    2. Postponing an active preheat when the room can wait before heating again
     3. Scheduling preheating timers
     4. Triggering immediate preheating when needed
     5. Retrying on the slot's day a trigger made the day before without effect (#250)
@@ -51,8 +51,8 @@ class ScheduleAnticipationActionUseCase:
             scheduler_reader: Reads scheduler state
             timer_scheduler: Schedules timer callbacks
             control_preheating_use_case: Use case for managing preheating state
-            anticipation_recalc_tolerance_minutes: Min absolute delta in anticipated
-                start time required to cancel active preheating and reschedule
+            anticipation_recalc_tolerance_minutes: How far after now a recalculated start
+                must fall to revert an active preheat and reschedule it
             on_scheduler_blocked: Called with the scheduler entity id when a
                 timer-fired trigger is confirmed blocked. The immediate-trigger
                 path (inside an awaited call) instead returns the blocked id
@@ -68,8 +68,6 @@ class ScheduleAnticipationActionUseCase:
         self._on_scheduler_blocked = on_scheduler_blocked
 
         # Scheduling-specific state (not preheating state - delegated to ControlPreheatingUseCase)
-        self._last_scheduled_time: datetime | None = None
-        self._last_scheduled_lhs: float | None = None
         self._anticipation_timer_cancel: Callable[[], None] | None = None
         self._preheating_target_temp: float | None = None  # Temp only (time/active delegated)
         # (target_time, scheduler) of the retry planned for the slot's day, if any (#250)
@@ -246,7 +244,6 @@ class ScheduleAnticipationActionUseCase:
             target_time=anticipation_data["next_schedule_time"],
             target_temp=anticipation_data["next_target_temperature"],
             scheduler_entity_id=scheduler_entity,
-            lhs=float(anticipation_data.get("learned_heating_slope") or 0.0),
             action=anticipation_data.get("next_slot_action"),
             slot=self._slot_of(anticipation_data),
         )
@@ -376,7 +373,6 @@ class ScheduleAnticipationActionUseCase:
         target_time: datetime,
         target_temp: float,
         scheduler_entity_id: str,
-        lhs: float,
         action: SlotAction | None = None,
         slot: ScheduledTimeslot | None = None,
     ) -> str | None:
@@ -384,7 +380,7 @@ class ScheduleAnticipationActionUseCase:
 
         This method handles all the scheduling logic including:
         - Checking scheduler state
-        - Handling revert when anticipated time changes significantly
+        - Postponing an active preheat when the room can wait before heating again
         - Scheduling timers for future starts
         - Triggering immediate preheating if start is in the past
 
@@ -393,7 +389,6 @@ class ScheduleAnticipationActionUseCase:
             target_time: Target schedule time
             target_temp: Target temperature
             scheduler_entity_id: Scheduler entity to trigger
-            lhs: Learned heating slope
             action: What the slot applies, when the scheduler gives one
             slot: The slot as the reader described it, with its identity and hold; rebuilt from
                 the other arguments when absent
@@ -422,37 +417,7 @@ class ScheduleAnticipationActionUseCase:
                 await self._clear_state()
             return None
 
-        # Handle revert logic: cancel active preheating only when anticipated start is pushed later
-        # by at least the configured tolerance, and only if the new start is still ahead:
-        # a start already in the past would restart preheating on the same tick.
-        if self._control_preheating.is_preheating_active():
-            preheating_target = self._control_preheating.get_preheating_target_time()
-            postponed_seconds = 0.0
-            if self._last_scheduled_time is not None:
-                postponed_seconds = (anticipated_start - self._last_scheduled_time).total_seconds()
-            if (
-                preheating_target == target_time
-                and self._last_scheduled_time is not None
-                and postponed_seconds >= self._anticipation_recalc_tolerance_seconds
-                and anticipated_start > now
-            ):
-                delta_minutes = postponed_seconds / 60.0
-                _LOGGER.info(
-                    "Anticipated start moved later significantly (delta: %.1f min, "
-                    "threshold: %.1f min). Reverting active preheating and rescheduling.",
-                    delta_minutes,
-                    self._anticipation_recalc_tolerance_seconds / 60.0,
-                )
-
-                # Delegate cancellation to ControlPreheatingUseCase
-                await self._control_preheating.cancel_preheating(
-                    scheduler_entity_id, CancelReason.POSTPONED
-                )
-            # An elapsed preheat was already completed by _complete_elapsed_preheating()
-
-        # Update tracking
-        self._last_scheduled_time = anticipated_start
-        self._last_scheduled_lhs = lhs
+        await self._postpone_if_ahead(anticipated_start, target_time, scheduler_entity_id, now)
 
         # If anticipated start is in past but target is future, trigger now
         if anticipated_start <= now < target_time:
@@ -502,6 +467,49 @@ class ScheduleAnticipationActionUseCase:
             )
         _LOGGER.debug("Exiting schedule_action() -> timer scheduled")
         return None
+
+    async def _postpone_if_ahead(
+        self,
+        anticipated_start: datetime,
+        target_time: datetime,
+        scheduler_entity_id: str,
+        now: datetime,
+    ) -> None:
+        """Revert the active preheat of this slot when the room can wait before heating again.
+
+        The question is whether heating can stop now and start again later, so the new start
+        is measured from now, not from the previous recalculation. Recalculations follow each
+        temperature change and each one moves the start by a few minutes only: a reference
+        that follows them never reaches the tolerance, however far ahead the room gets (#318).
+
+        The start keeps the full dead time, because heating that starts again pays it again.
+        Without it, the later start would cancel the preheat; the next recalculation, made for
+        a preheat no longer running, counts the full dead time again, finds a start already
+        past and starts the preheat again at once (#182).
+
+        Args:
+            anticipated_start: The start this recalculation gives
+            target_time: Target time of the slot this recalculation is for
+            scheduler_entity_id: Scheduler of that slot
+            now: Current time
+        """
+        control = self._control_preheating
+        if (
+            not control.is_preheating_active()
+            or control.get_preheating_target_time() != target_time
+        ):
+            return
+        ahead_seconds = (anticipated_start - now).total_seconds()
+        if ahead_seconds < self._anticipation_recalc_tolerance_seconds:
+            return
+        _LOGGER.info(
+            "Room ahead of its preheat: heating can wait %.1f min (threshold: %.1f min). "
+            "Reverting active preheating and rescheduling it at %s.",
+            ahead_seconds / 60.0,
+            self._anticipation_recalc_tolerance_seconds / 60.0,
+            anticipated_start.isoformat(),
+        )
+        await control.cancel_preheating(scheduler_entity_id, CancelReason.POSTPONED)
 
     async def _schedule_timer(
         self,
@@ -830,8 +838,6 @@ class ScheduleAnticipationActionUseCase:
         await self._cancel_timer()
         # Clear scheduling-specific state
         self._preheating_target_temp = None
-        self._last_scheduled_time = None
-        self._last_scheduled_lhs = None
         # Note: Preheating active/target_time managed by ControlPreheatingUseCase
 
     async def cancel_action(self) -> None:

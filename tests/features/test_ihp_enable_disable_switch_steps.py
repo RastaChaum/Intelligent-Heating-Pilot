@@ -235,7 +235,6 @@ def preheating_started_at(ihp_switch_context, hour, temp, orchestrator_ihp_switc
 
     schedule_use_case = orchestrator_ihp_switch._schedule_anticipation_action
     schedule_use_case._preheating_target_temp = float(temp)
-    schedule_use_case._last_scheduled_time = datetime(2025, 2, 10, hour, 30, 0, tzinfo=UTC)
 
 
 @given(parsers.parse("the current time is {hour:d}:00 and preheating is active"))

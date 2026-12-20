@@ -1535,3 +1535,68 @@ class TestExtractPlateauCycle:
         assert [c.avg_heating_slope for c in cycles] == pytest.approx([1.0, 1.0])
         assert all(c.plateau_start_time is None for c in cycles)
         assert all(c.plateau_start_temp is None for c in cycles)
+
+
+class TestExtractCycleLongerThanMaximum:
+    """A cycle longer than the maximum duration is cut at it, not discarded."""
+
+    @staticmethod
+    def _service(max_minutes: int) -> HeatingCycleService:
+        return HeatingCycleService(
+            temp_delta_threshold=0.5,
+            min_cycle_duration_minutes=5,
+            max_cycle_duration_minutes=max_minutes,
+        )
+
+    @staticmethod
+    async def _extract(service, states, base_time, target: float = 20.0) -> list[HeatingCycle]:
+        """Room heating from 18.0 °C, gaining 0.3 °C after 20 min and 19.6 °C at 90 min."""
+        dataset = TestExtractLearningStatus._dataset(base_time, states, [m(base_time, target)])
+        return await service.extract_heating_cycles(
+            "my_device_id", dataset, base_time - timedelta(hours=1), base_time + timedelta(hours=3)
+        )
+
+    @pytest.mark.asyncio
+    async def test_cycle_as_long_as_the_maximum_is_not_cut(self, base_time):
+        """The maximum is included: a 90-minute cycle with a 90-minute maximum is kept whole."""
+        states = [_heating(base_time), _heating(base_time + timedelta(minutes=90))]
+
+        (cycle,) = await self._extract(self._service(90), states, base_time)
+
+        assert cycle.end_time == base_time + timedelta(minutes=90)
+        assert cycle.end_temp == pytest.approx(19.6)
+
+    @pytest.mark.asyncio
+    async def test_longer_cycle_is_cut_with_the_temperature_read_at_the_cut(self, base_time):
+        """The cut cycle ends at the maximum, with the last reading before it."""
+        states = [_heating(base_time), _heating(base_time + timedelta(minutes=90))]
+
+        (cycle,) = await self._extract(self._service(60), states, base_time)
+
+        assert cycle.end_time == base_time + timedelta(minutes=60)
+        assert cycle.end_temp == pytest.approx(19.0)
+        assert cycle.dead_time_cycle_minutes == pytest.approx(20.0)
+        assert cycle.avg_heating_slope == pytest.approx(1.05)
+
+    @pytest.mark.asyncio
+    async def test_disturbance_after_the_cut_is_ignored(self, base_time):
+        """A safety preset recorded after the cut does not disturb the cut cycle."""
+        states = [
+            _heating(base_time),
+            _heating(base_time + timedelta(minutes=75), preset_mode="safety"),
+            _heating(base_time + timedelta(minutes=90)),
+        ]
+
+        (cycle,) = await self._extract(self._service(60), states, base_time)
+
+        assert cycle.end_time == base_time + timedelta(minutes=60)
+        assert cycle.disturbed is False
+
+    @pytest.mark.asyncio
+    async def test_cycle_unfinished_when_the_data_ends_is_cut_too(self, base_time):
+        """A cycle still heating when the data ends is cut at the maximum, not discarded."""
+        states = [_heating(base_time), _heating(base_time + timedelta(minutes=90))]
+
+        cycles = await self._extract(self._service(60), states, base_time, target=22.0)
+
+        assert [c.end_time for c in cycles] == [base_time + timedelta(minutes=60)]

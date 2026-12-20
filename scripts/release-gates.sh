@@ -14,6 +14,8 @@
 # Usage (CLI):
 #   gh release list ... | scripts/release-gates.sh latest-rc 0.7.1
 #   scripts/release-gates.sh version-gt 0.7.1 0.7.0
+#   git log --format=%s A..B | scripts/release-gates.sh merged-prs
+#   gh pr view 42 --json body --jq .body | scripts/release-gates.sh closed-issues
 
 # Returns 0 when $1 is strictly greater than $2 in version order.
 version_gt() {
@@ -42,6 +44,25 @@ latest_rc_for_version() {
     '
 }
 
+# Reads commit subjects (`git log --format=%s`) on stdin and prints the number
+# of each pull request merged with a merge commit ("Merge pull request #N from
+# ..."), sorted and unique. Other subjects are ignored: a "(#N)" suffix names
+# an issue as often as a pull request.
+merged_pr_numbers() {
+    sed -nE 's/^Merge pull request #([0-9]+) from .*/\1/p' | sort -un
+}
+
+# Reads a pull request body on stdin and prints the issues it closes with a
+# GitHub closing keyword (close, closes, closed, fix, fixes, fixed, resolve,
+# resolves, resolved, any case, optional colon), sorted and unique.
+# GitHub acts on these keywords only when the pull request targets the default
+# branch, and fixes target integration: the promotion closes the issues itself.
+# As on GitHub, "Fixes the bug reported in #12" closes nothing.
+closing_issue_numbers() {
+    grep -oiE '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#[0-9]+' \
+        | grep -oE '[0-9]+$' | sort -un || true
+}
+
 # Allow running the functions directly when the file is executed, not sourced.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -euo pipefail
@@ -53,8 +74,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         version-gt)
             version_gt "${2:?version required}" "${3:?version required}"
             ;;
+        merged-prs)
+            merged_pr_numbers
+            ;;
+        closed-issues)
+            closing_issue_numbers
+            ;;
         *)
-            echo "Usage: $0 {latest-rc VERSION | version-gt A B}" >&2
+            echo "Usage: $0 {latest-rc VERSION | version-gt A B | merged-prs | closed-issues}" >&2
             exit 2
             ;;
     esac
