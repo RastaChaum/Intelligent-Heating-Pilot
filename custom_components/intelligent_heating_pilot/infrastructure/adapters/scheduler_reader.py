@@ -11,7 +11,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
 
 from ...domain.interfaces.preset_temperature_resolver_interface import IPresetTemperatureResolver
 from ...domain.interfaces.scheduler_ownership_resolver_interface import ISchedulerOwnershipResolver
@@ -21,6 +20,7 @@ from .chauffage_reader import HAChauffageReader
 from .climate_scheduler_reader import HAClimateSchedulerReader
 from .native_schedule_reader import HANativeScheduleReader, NativeScheduleSettings
 from .preset_temperature_resolver import HAPresetTemperatureResolver
+from .slot_time import parse_slot_start
 from .utils import get_entity_name
 
 if TYPE_CHECKING:
@@ -354,27 +354,12 @@ class HASchedulerReader(ISchedulerReader):
             next_trigger_raw: Raw next_trigger value from scheduler
 
         Returns:
-            Parsed datetime with timezone, or None if parsing fails
+            Parsed datetime on the home's clock, or None if parsing fails
         """
-        if not next_trigger_raw:
-            return None
-
-        # Try HA's robust datetime parser first
-        parsed = dt_util.parse_datetime(str(next_trigger_raw))
-
-        # Fallback to ISO format parsing
-        if parsed is None:
-            try:
-                parsed = datetime.fromisoformat(str(next_trigger_raw))
-            except ValueError:
-                _LOGGER.debug("Failed to parse next_trigger: %s", next_trigger_raw)
-                return None
-
-        # Ensure timezone is set
-        if parsed and parsed.tzinfo is None:
-            parsed = dt_util.as_local(parsed)
-
-        return parsed if parsed else None
+        parsed = parse_slot_start(next_trigger_raw)
+        if parsed is None and next_trigger_raw:
+            _LOGGER.debug("Failed to parse next_trigger: %s", next_trigger_raw)
+        return parsed
 
     def _extract_target_temp_standard(self, attrs: dict) -> float | None:
         """Extract target temperature from standard scheduler format.

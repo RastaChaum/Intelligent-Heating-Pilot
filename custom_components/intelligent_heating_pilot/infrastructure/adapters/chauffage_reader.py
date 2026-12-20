@@ -17,9 +17,9 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.core import State
-from homeassistant.util import dt as dt_util
 
 from ...domain.value_objects.slot_action import SlotAction
+from .slot_time import parse_slot_start
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,11 +54,11 @@ class HAChauffageReader:
     def _parse_start(raw: str) -> datetime | None:
         if raw.strip().lower() in NO_SLOT_STATES:
             return None
-        parsed = dt_util.parse_datetime(raw)
-        if parsed is None:
+        # The state of a timestamp sensor is in UTC: it is put on the home's clock (#365)
+        start = parse_slot_start(raw)
+        if start is None:
             _LOGGER.debug("Could not parse the next change: %s", raw)
-            return None
-        return parsed if parsed.tzinfo is not None else dt_util.as_local(parsed)
+        return start
 
     @staticmethod
     def _to_action(attributes: Mapping[str, Any]) -> SlotAction | None:
