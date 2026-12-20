@@ -53,6 +53,7 @@ The same check accepts one other source branch: the `chore/changelog-vX.Y.Z` PR 
 ## Maintainer Rules
 
 - Keep release notes in GitHub Releases, not in committed `GITHUB_RELEASE_*.md` files.
+- Credit every contributor whose change is in the release: end the CHANGELOG entry of their change with `Thanks to @login for …`. The release notes are built from the `[Unreleased]` section, so they name each contributor. When a maintainer reworks or completes an external pull request, keep the contributor's commits, so they stay the author.
 - Keep release-process documentation under `docs/maintainers/`.
 - Treat RCs as mandatory for non-trivial releases.
 - Keep RC workflow reference documentation in `docs/maintainers/RC_WORKFLOWS.md`.
