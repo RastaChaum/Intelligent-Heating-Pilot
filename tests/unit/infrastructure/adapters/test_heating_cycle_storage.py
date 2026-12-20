@@ -837,6 +837,13 @@ class TestExploredDaysMigration:
     """History explored before #367 found no cycle on a standard climate: read it again once."""
 
     @staticmethod
+    def _store(hass: Mock) -> HeatingCycleStore:
+        # The real Store reads its manager and folder from hass; nothing is written here
+        hass.data = {}
+        hass.config.config_dir = "ihp-test-config"
+        return HeatingCycleStore(hass, "intelligent_heating_pilot_heating_cycle_test")
+
+    @staticmethod
     def _stored_device(cycles: list, explored: list[str]) -> dict:
         return {
             "cycles": cycles,
@@ -865,7 +872,7 @@ class TestExploredDaysMigration:
     @pytest.mark.asyncio
     async def test_the_store_migrates_data_saved_before_the_fix(self, mock_hass: Mock) -> None:
         """Home Assistant runs the migration once, when it loads data of an older minor version."""
-        store = HeatingCycleStore(mock_hass, "intelligent_heating_pilot_heating_cycle_test")
+        store = self._store(mock_hass)
         data = {"entry_a": self._stored_device([], ["2026-12-17"])}
 
         migrated = await store._async_migrate_func(1, 1, data)
@@ -877,7 +884,7 @@ class TestExploredDaysMigration:
     async def test_the_store_leaves_data_of_the_current_version_alone(
         self, mock_hass: Mock
     ) -> None:
-        store = HeatingCycleStore(mock_hass, "intelligent_heating_pilot_heating_cycle_test")
+        store = self._store(mock_hass)
         data = {"entry_a": self._stored_device([], ["2026-12-17"])}
 
         migrated = await store._async_migrate_func(1, HEATING_CYCLE_STORAGE_MINOR_VERSION, data)
