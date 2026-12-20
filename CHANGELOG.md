@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
 ### Added
 
 - **A Lovelace card for each IHP device** (#329) – Add **Intelligent Heating Pilot** from the card picker, nothing else to install. It shows the status (next slot, anticipated start, slopes, confidence, dead time, last cycle), a timeline of the room temperature with the setpoint, slots, anticipations and detected cycles, the slope learned for each hour (rejected hours hatched, global slope as reference) and every stored cycle with its values and whether IHP learns from it, and why not. Open a cycle to see its curve and values, and **exclude it from learning**: the slopes and dead time are learned again at once, and the exclusion survives restarts, extractions and learning resets; it is forgotten with its cycle once older than the retention period. When no cycle is left to learn from, the dead time goes back to the **Initial Dead Time** setting, as the slopes go back to their default. Cycles stored before 0.7.1, which miss the disturbance, heating phase, dead time end temperature, late-preheat slot and plateau, are marked and **excluded in one action**. A **Reset learning** button calls the existing service after a confirmation. English and French, light and dark themes, phone width. See the [card guide](docs/users/CARD.md).
