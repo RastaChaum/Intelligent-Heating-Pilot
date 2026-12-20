@@ -492,6 +492,15 @@ def test_parse_next_trigger_valid_iso(reader: HASchedulerReader) -> None:
     assert result.tzinfo is not None  # Should have timezone
 
 
+@pytest.mark.usefixtures("home_in_paris")
+def test_parse_next_trigger_utc_is_read_on_the_home_clock(reader: HASchedulerReader) -> None:
+    """A UTC next_trigger is put on the home's clock, where the learning files cycles (#365)."""
+    result = reader._parse_next_trigger("2026-12-16T14:30:00+00:00")
+
+    assert result is not None
+    assert (result.hour, result.minute) == (15, 30)
+
+
 def test_parse_next_trigger_none(reader: HASchedulerReader) -> None:
     """Test parsing None trigger."""
     result = reader._parse_next_trigger(None)

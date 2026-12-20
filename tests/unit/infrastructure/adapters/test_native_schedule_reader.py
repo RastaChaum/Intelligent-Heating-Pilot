@@ -328,6 +328,7 @@ class TestWithoutGetScheduleService:
         assert await _next(reader) is None
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("home_in_paris")
     async def test_a_datetime_next_event_is_accepted(self) -> None:
         reader, _ = self._legacy("off", datetime(2026, 11, 16, 18, 0, tzinfo=TZ))
 

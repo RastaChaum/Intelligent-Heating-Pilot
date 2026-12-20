@@ -6,6 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from custom_components.intelligent_heating_pilot.domain.services.contextual_hour import (
+    contextual_hour,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects import SlotAction
 from custom_components.intelligent_heating_pilot.infrastructure.adapters.chauffage_reader import (
     HAChauffageReader,
@@ -19,11 +22,22 @@ def _read(state: str = NEXT_CHANGE, **attributes):
     return HAChauffageReader().read(Mock(state=state, attributes=attrs))
 
 
+@pytest.mark.usefixtures("home_in_paris")
 def test_the_state_is_the_start_of_the_change() -> None:
     start, _ = _read(temperature=21.0)
 
     assert start is not None
     assert (start.hour, start.minute, start.utcoffset().total_seconds()) == (18, 0, 3600)
+
+
+@pytest.mark.usefixtures("home_in_paris")
+def test_a_utc_state_is_read_on_the_home_clock() -> None:
+    """A timestamp sensor states UTC: the slot reads the slope of its own local hour (#365)."""
+    start, _ = _read(state="2026-12-16T14:30:00+00:00", preset_mode="comfort")
+
+    assert start is not None
+    assert (start.hour, start.minute) == (15, 30)
+    assert contextual_hour(start) == 15
 
 
 def test_a_preset_change_is_a_preset_action() -> None:
