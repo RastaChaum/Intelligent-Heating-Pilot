@@ -15,7 +15,10 @@ from custom_components.intelligent_heating_pilot.domain.value_objects.heating im
 # This import will change from HACycleCache to HAHeatingCycleStorage after refactoring
 try:
     from custom_components.intelligent_heating_pilot.infrastructure.adapters.heating_cycle_storage import (
+        HEATING_CYCLE_STORAGE_MINOR_VERSION,
         HAHeatingCycleStorage,
+        HeatingCycleStore,
+        forget_explored_days_without_cycles,
     )
 
     HEATING_CYCLE_STORAGE_AVAILABLE = True
@@ -35,11 +38,11 @@ except ImportError:
 def _get_storage_patch_path() -> str:
     """Helper to get the correct patch path for storage module.
 
-    Returns path to base_ha_storage.Store where Store is actually imported.
-    After refactoring, Store is imported in base_ha_storage, not in individual storage files.
+    The cycle storage builds its own Store, which migrates the explored days (#367).
     """
     return (
-        "custom_components.intelligent_heating_pilot.infrastructure.adapters.base_ha_storage.Store"
+        "custom_components.intelligent_heating_pilot.infrastructure.adapters."
+        "heating_cycle_storage.HeatingCycleStore"
     )
 
 
@@ -828,3 +831,55 @@ async def test_a_threshold_cycle_stores_no_fit(
     assert stored["fit"] is None
     assert restored.fit is None
     assert restored.identification_verdict is None
+
+
+class TestExploredDaysMigration:
+    """History explored before #367 found no cycle on a standard climate: read it again once."""
+
+    @staticmethod
+    def _stored_device(cycles: list, explored: list[str]) -> dict:
+        return {
+            "cycles": cycles,
+            "last_search_time": "2026-12-18T00:00:00+00:00",
+            "retention_days": 30,
+            "explored_dates": explored,
+        }
+
+    def test_forgets_the_explored_days_of_a_device_without_cycles(self) -> None:
+        """Those days are extracted again, now that the mode is read from the state."""
+        data = {"entry_a": self._stored_device([], ["2026-12-16", "2026-12-17"])}
+
+        migrated = forget_explored_days_without_cycles(data)
+
+        assert migrated["entry_a"]["explored_dates"] == []
+        assert migrated["entry_a"]["last_search_time"] == "2026-12-18T00:00:00+00:00"
+
+    def test_keeps_the_explored_days_of_a_device_with_cycles(self) -> None:
+        """A device that found cycles was read correctly: its history is not read again."""
+        device = self._stored_device([{"start_time": "2026-12-17T05:00:00+00:00"}], ["2026-12-17"])
+
+        migrated = forget_explored_days_without_cycles({"entry_a": device})
+
+        assert migrated["entry_a"] == device
+
+    @pytest.mark.asyncio
+    async def test_the_store_migrates_data_saved_before_the_fix(self, mock_hass: Mock) -> None:
+        """Home Assistant runs the migration once, when it loads data of an older minor version."""
+        store = HeatingCycleStore(mock_hass, "intelligent_heating_pilot_heating_cycle_test")
+        data = {"entry_a": self._stored_device([], ["2026-12-17"])}
+
+        migrated = await store._async_migrate_func(1, 1, data)
+
+        assert store.minor_version == HEATING_CYCLE_STORAGE_MINOR_VERSION
+        assert migrated["entry_a"]["explored_dates"] == []
+
+    @pytest.mark.asyncio
+    async def test_the_store_leaves_data_of_the_current_version_alone(
+        self, mock_hass: Mock
+    ) -> None:
+        store = HeatingCycleStore(mock_hass, "intelligent_heating_pilot_heating_cycle_test")
+        data = {"entry_a": self._stored_device([], ["2026-12-17"])}
+
+        migrated = await store._async_migrate_func(1, HEATING_CYCLE_STORAGE_MINOR_VERSION, data)
+
+        assert migrated == data

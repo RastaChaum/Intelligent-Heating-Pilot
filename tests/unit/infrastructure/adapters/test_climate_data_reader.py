@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -524,6 +525,78 @@ class TestFetchHistoricalData:
         """RecorderAccessQueue is stored and used in _fetch_history."""
         rdr = HAClimateDataReader(mock_hass, recorder_queue, TEST_ENTITY_ID)
         assert rdr._recorder_queue is recorder_queue
+
+
+def _heating_record(state: str, entity_id: str = TEST_ENTITY_ID, **attributes: Any) -> dict:
+    """A trimmed Recorder record of a thermostat heating, with the given state."""
+    return {
+        "entity_id": entity_id,
+        "state": state,
+        "attributes": {"hvac_action": "heating", **attributes},
+        "last_updated": get_test_datetime(),
+    }
+
+
+async def _read_heating_state_attributes(
+    reader: HAClimateDataReader, record: dict, entity_id: str = TEST_ENTITY_ID
+) -> list[dict]:
+    """Attributes of the heating state measurements, read by both history methods."""
+    reader._fetch_history = AsyncMock(return_value=[record])
+    start, end = get_test_datetime(), get_future_datetime(hours=1)
+    single = await reader.fetch_historical_data(
+        entity_id, HistoricalDataKey.HEATING_STATE, start, end
+    )
+    full = await reader.fetch_all_historical_data(entity_id, start, end)
+    return [
+        dataset.data[HistoricalDataKey.HEATING_STATE][0].attributes for dataset in (single, full)
+    ]
+
+
+class TestHvacModeFallback:
+    """A standard climate keeps its HVAC mode in its state, not in an attribute (#367)."""
+
+    @pytest.mark.asyncio
+    async def test_takes_the_mode_from_the_state_when_the_attribute_is_missing(
+        self, reader: HAClimateDataReader
+    ) -> None:
+        """Without it the mode reads as off, and no heating cycle is ever extracted."""
+        for attributes in await _read_heating_state_attributes(reader, _heating_record("heat")):
+            assert attributes["hvac_mode"] == "heat"
+
+    @pytest.mark.asyncio
+    async def test_takes_the_mode_from_the_state_when_the_attribute_is_empty(
+        self, reader: HAClimateDataReader
+    ) -> None:
+        """A record kept as a dict by the Recorder can hold the attribute with no value."""
+        record = _heating_record("heat", hvac_mode=None)
+
+        for attributes in await _read_heating_state_attributes(reader, record):
+            assert attributes["hvac_mode"] == "heat"
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_mode_attribute_when_present(self, reader: HAClimateDataReader) -> None:
+        """Versatile Thermostat publishes the attribute: it is read as before."""
+        record = _heating_record("heat", hvac_mode="auto")
+
+        for attributes in await _read_heating_state_attributes(reader, record):
+            assert attributes["hvac_mode"] == "auto"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", ["unavailable", "unknown"])
+    async def test_ignores_an_unavailable_state(
+        self, reader: HAClimateDataReader, state: str
+    ) -> None:
+        """An unavailable thermostat says nothing about its mode."""
+        for attributes in await _read_heating_state_attributes(reader, _heating_record(state)):
+            assert "hvac_mode" not in attributes
+
+    @pytest.mark.asyncio
+    async def test_leaves_a_non_climate_entity_alone(self, reader: HAClimateDataReader) -> None:
+        """A switch or binary sensor state is not an HVAC mode."""
+        record = _heating_record("on", entity_id="switch.heater")
+
+        for attributes in await _read_heating_state_attributes(reader, record, "switch.heater"):
+            assert "hvac_mode" not in attributes
 
 
 # ===========================================================================
