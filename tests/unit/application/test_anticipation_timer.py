@@ -85,7 +85,6 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=2.0,
             )
 
         assert mock_timer_scheduler.schedule_timer.called
@@ -114,14 +113,12 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=1.5,
             )
             await use_case.schedule_action(
                 anticipated_start=second_start,
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=1.6,
             )
 
         assert mock_timer_scheduler.schedule_timer.call_count == 2
@@ -145,7 +142,6 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=2.0,
             )
 
         # Verify delegation to control_preheating.start_preheating
@@ -177,7 +173,6 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=2.0,
             )
 
         await use_case._clear_state()
@@ -207,7 +202,6 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=2.0,
             )
 
         # Verify timer was scheduled
@@ -223,7 +217,6 @@ class TestAnticipationTimer:
                 target_time=target_time,
                 target_temp=21.0,
                 scheduler_entity_id="switch.test_scheduler",
-                lhs=2.0,
             )
 
         # Verify timer was cancelled (via _clear_state)

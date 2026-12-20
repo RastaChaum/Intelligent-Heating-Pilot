@@ -355,12 +355,6 @@ def preheating_active_for_target(
         scheduler_entity=workflow_context["scheduler_entity"],
     )
 
-    # Set schedule anticipation action state (simulate previous scheduling)
-    mock_schedule_anticipation_action._last_scheduled_time = datetime(
-        2025, 2, 10, 4, 30, 0, tzinfo=UTC
-    )
-    mock_schedule_anticipation_action._last_scheduled_lhs = 2.0
-
     # Configure timeslot for this target
     timeslot = ScheduledTimeslot(
         target_time=target_time,
@@ -408,6 +402,31 @@ def anticipated_start_in_future(
             learned_heating_slope=2.5,  # Improved LHS
             confidence_level=1.0,
         )
+    )
+
+
+@given(
+    parsers.parse("at {hour:d}:{minute:d} the anticipated start is {start_hour:d}:{start_minute:d}")
+)
+@when(
+    parsers.parse("at {hour:d}:{minute:d} the anticipated start is {start_hour:d}:{start_minute:d}")
+)
+def recalculation_at(
+    workflow_context, mock_environment_reader, hour, minute, start_hour, start_minute, request
+):
+    """A recalculation at a given time gives a given start, as each temperature change does."""
+    workflow_context["current_time"] = datetime(2025, 2, 10, hour, minute, 0, tzinfo=UTC)
+    mock_environment_reader.get_current_environment.return_value = EnvironmentState(
+        indoor_temperature=19.0,
+        outdoor_temp=5.0,
+        indoor_humidity=50.0,
+        timestamp=workflow_context["current_time"],
+    )
+    anticipated_start_time_set(
+        workflow_context,
+        request.getfixturevalue("mock_prediction_service"),
+        start_hour,
+        start_minute,
     )
 
 
@@ -703,6 +722,13 @@ def preheating_state_reset(mock_timer_scheduler):
     """THEN: After revert, a new timer was scheduled."""
     # Revert causes rescheduling, so timer should be called
     mock_timer_scheduler.schedule_timer.assert_called()
+
+
+@then("the preheating should be postponed")
+def preheating_postponed(mock_preheat_actuator):
+    """THEN: The preheat was reverted because heating can wait, not for another reason."""
+    reasons = [call.args[1] for call in mock_preheat_actuator.cancel.call_args_list]
+    assert reasons == [CancelReason.POSTPONED]
 
 
 @then("preheating should continue without interruption")

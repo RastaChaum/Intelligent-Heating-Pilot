@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IHP card harness</title>
+    <style>
+      :root {
+        --primary-color: #03a9f4;
+        --text-primary-color: #fff;
+        --primary-text-color: #212121;
+        --secondary-text-color: #727272;
+        --divider-color: rgba(0, 0, 0, 0.12);
+        --card-background-color: #fff;
+        --secondary-background-color: #f2f4f7;
+        --success-color: #43a047;
+        --warning-color: #ffa600;
+        --error-color: #db4437;
+        --state-climate-heat-color: #ff8100;
+        font-family: Roboto, "Segoe UI", system-ui, sans-serif;
+        background: #f6f7f9;
+        color: var(--primary-text-color);
+      }
+      :root[data-theme="dark"] {
+        --primary-text-color: #e1e1e1;
+        --secondary-text-color: #9b9b9b;
+        --divider-color: rgba(225, 225, 225, 0.14);
+        --card-background-color: #1c1c1c;
+        --secondary-background-color: #2a2a2a;
+        background: #111;
+      }
+      body { margin: 0; padding: 16px; }
+      #mount { max-width: var(--harness-width, 1100px); margin: 0 auto; }
+      #editor { max-width: 560px; margin: 24px auto 0; padding: 16px; border-radius: 12px;
+        background: var(--card-background-color); }
+    </style>
+  </head>
+  <body>
+    <div id="mount"></div>
+    <div id="editor" hidden></div>
+    <script type="module">
+      import { createMockHass } from "./mock-hass.js";
+
+      customElements.define(
+        "ha-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "open" }).innerHTML = `<style>:host{display:block;
+              background:var(--card-background-color);border-radius:12px;
+              box-shadow:0 1px 3px rgba(0,0,0,.12);color:var(--primary-text-color)}</style><slot></slot>`;
+          }
+        },
+      );
+
+      const params = new URLSearchParams(location.search);
+      document.documentElement.dataset.theme = params.get("theme") || "light";
+      document.documentElement.style.setProperty("--harness-width", `${params.get("width") || 1100}px`);
+      await import("/custom_components/intelligent_heating_pilot/frontend/ihp-card.js");
+      const hass = createMockHass({
+        language: params.get("lang") || "en",
+        admin: params.get("admin") !== "0",
+      });
+      window.ihpHass = hass;
+      const card = document.createElement("intelligent-heating-pilot-card");
+      card.setConfig({ type: "custom:intelligent-heating-pilot-card", entry_id: "entry_bedroom", days: Number(params.get("days") || 3) });
+      card.hass = hass;
+      document.getElementById("mount").append(card);
+      if (params.get("editor")) {
+        const box = document.getElementById("editor");
+        box.hidden = false;
+        const editor = document.createElement("intelligent-heating-pilot-card-editor");
+        editor.setConfig({ entry_id: "entry_bedroom", days: 3, show_cycles: true });
+        editor.hass = hass;
+        box.append(editor);
+      }
+      window.ihpCard = card;
+    </script>
+  </body>
+</html>

@@ -58,6 +58,19 @@ class IClimateDataReader(ABC):
         """
 
     @abstractmethod
+    def get_measured_temperature(self) -> float | None:
+        """Retrieve the room temperature the climate's sensor measures now.
+
+        This is the raw reading, not a smoothed one: it tells when the room really got to a
+        temperature, which the arrival of a preheat is measured on (#359). The anticipation
+        reads a smoothed temperature instead, so a toggling sensor does not move its start.
+
+        Returns:
+            The measured temperature in Celsius, or ``None`` when the climate entity is
+            unavailable or publishes no numeric reading.
+        """
+
+    @abstractmethod
     async def wait_for_state_change(self, timeout_seconds: float) -> bool:
         """Wait for the next state change of the climate entity.
 
@@ -87,3 +100,15 @@ class IClimateDataReader(ABC):
         Returns:
             The snapshot, or ``None`` when the climate entity is unavailable.
         """
+
+    def is_heating_disturbed(self) -> bool:
+        """Tell whether the climate reports, now, that it cannot heat normally.
+
+        Load shedding, safety mode or an open window keep the room from heating as predicted,
+        so a preheat during which one happens says nothing about the prediction (#301).
+        Climates that report none of them are never disturbed: this default.
+
+        Returns:
+            ``True`` while such a disturbance is reported.
+        """
+        return False

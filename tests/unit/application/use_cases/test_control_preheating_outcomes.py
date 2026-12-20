@@ -278,3 +278,48 @@ class TestKeepResumedPreheat:
             await use_case.keep_resumed_preheat()
 
         assert any("applied again" in record.getMessage() for record in caplog.records)
+
+
+class TestDrivenTimeslot:
+    """Only a preheat whose action the climate took is measured (#301)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("result", "driven"),
+        [(ActuationResult.APPLIED, True), (ActuationResult.UNSUPPORTED, False)],
+    )
+    async def test_a_started_preheat_is_driven_only_when_applied(self, result, driven) -> None:
+        use_case, _ = _use_case(result)
+
+        await _start(use_case)
+
+        assert (use_case.get_driven_timeslot() is not None) is driven
+
+    @pytest.mark.asyncio
+    async def test_a_confirmed_delegated_action_is_driven(self) -> None:
+        use_case, _ = _use_case(ActuationResult.ATTEMPTED)
+
+        await _start(use_case)
+
+        assert use_case.get_driven_timeslot() is not None
+
+    @pytest.mark.asyncio
+    async def test_a_completed_preheat_is_no_longer_driven(self) -> None:
+        use_case, _ = _use_case(ActuationResult.APPLIED)
+        await _start(use_case)
+
+        await use_case.mark_preheating_complete()
+
+        assert use_case.get_driven_timeslot() is None
+
+    @pytest.mark.asyncio
+    async def test_a_resumed_preheat_is_driven(self) -> None:
+        use_case, actuator = _use_case(ActuationResult.APPLIED)
+        slot = ScheduledTimeslot(
+            target_time=SLOT, target_temp=21.0, timeslot_id="id", scheduler_entity=ENTITY
+        )
+        actuator.recover = AsyncMock(return_value=PreheatRecovery(RecoveryOutcome.RESUMED, slot))
+
+        await use_case.recover_preheating(AsyncMock())
+
+        assert use_case.get_driven_timeslot() == slot

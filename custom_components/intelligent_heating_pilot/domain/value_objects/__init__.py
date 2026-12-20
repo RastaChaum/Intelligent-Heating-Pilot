@@ -9,12 +9,21 @@ from .actuation_result import ActuationResult
 from .cancel_reason import CancelReason
 from .climate_snapshot import ClimateSnapshot
 from .contextual_lhs_by_hour import ContextualLHSByHour
+from .cycle_exclusion import CycleExclusion, CycleExclusionReason
 from .daylight_period import DaylightPeriod
 from .environment_state import EnvironmentState
 from .heating import HeatingAction, HeatingCycle, HeatingDecision, TariffPeriodDetail
 from .heating_cycle_cache_data import HeatingCycleCacheData
 from .historical_data import HistoricalDataKey, HistoricalDataSet, HistoricalMeasurement
 from .prediction_result import PredictionResult
+from .preheat_arrival import (
+    ArrivalExclusionReason,
+    ArrivalObservation,
+    ArrivalPriority,
+    PredictionConfidence,
+    PreheatOutcome,
+    TemperatureReading,
+)
 from .preheat_record import PreheatRecord
 from .preheat_recovery import PreheatRecovery, RecoveryOutcome
 from .recording_extraction_task import ExtractionTaskState, RecordingExtractionTask
@@ -30,6 +39,8 @@ from .wake_up_source_config import WakeUpSourceConfig
 
 __all__ = [
     "ContextualLHSByHour",
+    "CycleExclusion",
+    "CycleExclusionReason",
     "DaylightPeriod",
     "EnvironmentState",
     "ScheduledTimeslot",
@@ -49,6 +60,12 @@ __all__ = [
     "WakeUpReading",
     "WakeUpSourceConfig",
     "PredictionResult",
+    "ArrivalExclusionReason",
+    "ArrivalObservation",
+    "ArrivalPriority",
+    "PredictionConfidence",
+    "PreheatOutcome",
+    "TemperatureReading",
     "HeatingDecision",
     "HeatingAction",
     "HeatingCycle",

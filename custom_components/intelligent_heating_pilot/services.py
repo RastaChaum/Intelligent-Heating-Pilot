@@ -174,7 +174,8 @@ def _anticipation_response(
             "current_temp": anticipation_data.get("current_temp"),
             "estimated_duration_minutes": None,
             "learned_heating_slope": anticipation_data.get("learned_heating_slope"),
-            "confidence_level": None,
+            # Measured on past driven preheats: it does not depend on this calculation (#301)
+            "confidence_level": anticipation_data.get("confidence_level"),
         }
 
     _LOGGER.info(

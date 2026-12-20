@@ -308,10 +308,10 @@ target_temp: 21.0
 current_temp: 18.5
 estimated_duration_minutes: 33.0
 learned_heating_slope: 2.1
-confidence_level: 0.9
+confidence_level: 0.8
 ```
 
-When IHP cannot calculate (no current temperature, for instance), `anticipated_start_time`, `estimated_duration_minutes` and `confidence_level` are `null`.
+`confidence_level` is the [prediction confidence](HOW_IT_WORKS.md#-confidence-levels) (0-1), measured on the preheats IHP drove; it is `null` until one is measured. When IHP cannot calculate (no current temperature, for instance), `anticipated_start_time` and `estimated_duration_minutes` are `null`.
 
 **Use these values in your automations** to create intelligent, adaptive heating schedules!
 
@@ -426,18 +426,18 @@ The same delay applies to Versatile Thermostat **load shedding** (`power` preset
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| **Preheating Revert Time Delta** | 15 min | 1–60 min | Minimum postponement required to cancel an active preheating and reschedule |
+| **Preheating Revert Time Delta** | 15 min | 1–60 min | An active preheat is cancelled and rescheduled when the room is ahead of schedule, that is, when its recalculated start is at least this many minutes away |
 
 This setting controls how IHP reacts when anticipation is recalculated while preheating is already active.
 
 **Current behavior:**
-- IHP cancels active preheating only when the newly calculated anticipated start is pushed later by at least this threshold and is still in the future; a timer then restarts preheating at the new start
-- If the new anticipated start moves earlier, IHP keeps active preheating running
-- If the postponement is below threshold, IHP keeps active preheating running
+- IHP cancels active preheating only when the recalculated start is at least this many minutes away; a timer then restarts preheating at the new start
+- If the recalculated start is fewer minutes away, or already past, IHP keeps active preheating running
+- The new start includes the full dead time, which heating pays again when it restarts. See [Active Preheating Recalculation Rule](HOW_IT_WORKS.md#active-preheating-recalculation-rule)
 
 **When to adjust:**
 - **Lower (5–10 min)**: More reactive to schedule shifts, but may increase cancel/reschedule churn
-- **Higher (20–30 min)**: More stable behavior, but less reactive to moderate postponements
+- **Higher (20–30 min)**: More stable behavior, but a room has to be further ahead before its preheat is postponed
 
 ---
 
@@ -504,7 +504,7 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
 | **Minimum Cycle Duration** | 5 minutes | 1 - 30 min | Shortest valid heating cycle |
-| **Maximum Cycle Duration** | 300 minutes (5h) | 15 - 360 min | Longest valid heating cycle |
+| **Maximum Cycle Duration** | 300 minutes (5h) | 15 - 360 min | Longest part of a heating cycle analysed: a longer cycle is cut at it |
 
 **When to Adjust:**
 
@@ -517,8 +517,8 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 **Maximum Duration:**
 - 🔻 **Lower (120-180 min)**: For well-insulated homes or powerful heating systems
 - 🔺 **Higher (240-360 min)**: For poorly insulated spaces, weak heating systems, or underfloor heating whose preheats last more than 5 hours
-- ⚠️ **Too low**: May exclude long but valid heating cycles: a cycle longer than this setting is not learned at all, and the slowest preheats are the ones that teach IHP to start earlier
-- ⚠️ **Too high**: May include abnormal cycles from sensor malfunctions
+- ⚠️ **Too low**: A longer cycle is cut at this duration and its dead time and slope are measured within it. A dead time longer than the setting is never seen, and the cycle is not learned
+- ⚠️ **Too high**: The slope of a slow approach to the target is measured over a longer stretch, which a plateau below the target can lower
 
 #### Cycle Split Duration (Advanced)
 
@@ -601,7 +601,7 @@ After configuration, IHP creates these entities on your device:
 | **Global Learned Heating Slope** | How fast your room heats (°C/hour), all hours combined | Every heating cycle |
 | **Contextual Learned Heating Slope** | Slope learned for the hour nearest to the next slot (a 6:45 slot uses 7:00, shown in the `scheduled_hour` attribute); *unknown* until that hour is learned (the global slope is used meanwhile) | Every heating cycle |
 | **Dead Time** | System delay in temperature response (minutes) | Every heating cycle |
-| **Prediction Confidence** | An indication of how reliable the prediction is (%), see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels) | Every update cycle |
+| **Prediction Confidence** | How close to their slot the preheats IHP drove reached their target (%), with the median and mean arrival errors as attributes; *unknown* until a preheat is measured, see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels) | Each measured preheat |
 
 ---
 

@@ -95,7 +95,9 @@ These filters decide which cycles are learned, for the global LHS, the per-hour 
 
 If every cycle of an hour is discarded, that hour has no learned value and falls back to the global LHS. A learned slope is used however slow it is: only a slope that is zero or negative is replaced by the 2.0 °C/h default.
 
-**Cycles learned by earlier versions** were stored without their disturbance status. They keep the former rule (kept only if they heated at 0.2 °C/h or more) until `reset_learning` reads them again from the recorder history, or until they leave the retention window.
+**Cycles learned by earlier versions** were stored without their disturbance status. They keep the former rule (kept only if they heated at 0.2 °C/h or more) until `reset_learning` reads them again from the recorder history, or until they leave the retention window. The [IHP card](CARD.md) marks them and excludes all of them in one action.
+
+**Cycles you excluded** from the [IHP card](CARD.md) are left out of the global slope, the slope of their hour and the dead time. An hour whose cycles are all excluded uses the global slope.
 
 ### Cycle Cache: Performance Optimization
 
@@ -204,15 +206,15 @@ When preheating is already active, IHP does not cancel it on every recalculation
 IHP cancels and reschedules active preheating only if:
 
 1. The recalculation targets the same schedule target time
-2. The newly anticipated start is later than the previously scheduled start
-3. The postponement is at least the configured threshold (default: 15 minutes)
-4. The new anticipated start is still in the future
+2. The new anticipated start is at least the configured threshold (default: 15 minutes) after the current time
 
-This is how IHP handles a room that heats faster than predicted: the setpoint goes back to the current schedule, and a timer starts preheating again at the new anticipated start, so the target is still reached on time.
+This is how IHP handles a room that heats faster than predicted: the setpoint goes back to the current schedule, and a timer starts preheating again at the new anticipated start, so the target is still reached on time. The question is whether heating can stop now and wait, so the new start is compared with the current time. Each temperature change recalculates the start and moves it by a few minutes only, but these steps add up.
 
-If the new anticipated start moves earlier, IHP keeps current preheating active.
-If the new anticipated start is only slightly later (below threshold), IHP keeps current preheating active.
-If the new anticipated start is already past, IHP keeps current preheating active, since reverting would only restart it at once.
+The new start still includes the full dead time, because heating that stops and starts again pays the dead time again. Leaving it out would also make the preheat flap. Without the dead time, the start moves later and the preheat is cancelled. The next recalculation is then an ordinary one for a preheat that has not started, so it counts the full dead time again. Its start moves back earlier, is already past, and the preheat starts again at once.
+
+As a result, a room is postponed only when it is ahead by more than its dead time, the margin and the threshold together (about 50 minutes with a 30-minute dead time). A room with a long dead time, such as underfloor heating, is almost never postponed. This is intended: its stored heat keeps warming the room after the heating stops, so a short pause saves little and risks a late arrival.
+
+If the new anticipated start is less than the threshold after the current time, or already past, IHP keeps current preheating active.
 If the room reaches its target early, IHP keeps preheating active until the slot: the thermostat regulates on the target setpoint.
 If the slot being preheated is removed or moved, IHP reverts the preheating.
 
@@ -252,7 +254,7 @@ The dead time ends once the room has gained 0.2°C, and the formula then counts 
 - **System latency**: Time for boiler/heat pump to ramp up
 - **Sensor response**: Temperature sensor accuracy and measurement lag
 
-IHP automatically learns dead time from your heating cycles and refines it over time, similar to how it learns the heating slope. It uses the same cycles: a cycle ignored for the heating slope (disturbed, or one that never warmed the room) is ignored for the dead time too. No dead time is too long to be learned: a slow underfloor preheat is learned with its full dead time. A cycle longer than the **Maximum Cycle Duration** setting (5 hours by default) is not learned at all, so raise that setting if your preheats take longer.
+IHP automatically learns dead time from your heating cycles and refines it over time, similar to how it learns the heating slope. It uses the same cycles: a cycle ignored for the heating slope (disturbed, or one that never warmed the room) is ignored for the dead time too. No dead time is too long to be learned: a slow underfloor preheat is learned with its full dead time. A cycle longer than the **Maximum Cycle Duration** setting (5 hours by default) is cut at that duration, and its dead time and slope are measured within it: raise that setting if your dead time alone can last longer.
 
 ### Environmental Adjustments
 
@@ -320,26 +322,61 @@ A room that needs more than 6 hours to reach its target starts 6 hours before it
 
 ## 📈 Confidence Levels
 
-IHP calculates a **confidence score** (0-100%) for each prediction, shown by the **Prediction Confidence** sensor and returned by the `calculate_anticipated_start_time` service.
+The **Prediction Confidence** sensor says how close to the slot the preheats IHP drove got the room to its target. It is measured, not guessed from the slope: IHP checks, after each preheat, when the room actually arrived compared with the slot. The `calculate_anticipated_start_time` service returns the same value.
 
-### How Is It Calculated?
+### Which Preheats Are Measured?
 
-The confidence only depends on the heating slope used for the prediction and on the indoor humidity sensor. It does **not** count how many heating cycles were learned.
+Only the preheats IHP **drove**: the thermostat took the slot's action at the anticipated start (applied by IHP, or a HACS Scheduler action whose effect IHP confirmed). A scheduler IHP only computes for applies its action at the slot, so the room is late by construction; it is not measured, and its confidence stays unknown.
 
-| Heating slope used | Confidence |
-|--------------------|------------|
-| Above 1.5 °C/h | 90% |
-| Above 0.5 °C/h, up to 1.5 °C/h | 75% |
-| 0.5 °C/h or less | 60% |
-| Indoor humidity available | +5% |
-| Calculation impossible (invalid slope) | 0% |
+### How Is the Arrival Measured?
+
+- IHP follows the room temperature the thermostat measures (`current_temperature`) from the start of the preheat. The room **arrives** at the first reading within one sensor step (**0.1 °C**) of its target. A room sensor reports when its value changes, so that reading is when the room got there: no time between two readings is guessed. The smoothed temperature the anticipation reads (VTherm's `ema_temp`) is not used here, as it lags the room.
+- The **arrival error** is the arrival minus the slot time: **negative = early**, **positive = late**.
+- A room still short of its target at the slot is watched for up to **60 minutes** after it, so a late arrival is measured. A room still short after that is counted as at least 60 minutes late (more when its remaining gap, divided by the slope in effect, says so). Errors are capped at 6 hours.
+- The measurement survives a Home Assistant restart.
+
+**Left out of the confidence** (recorded, but not counted):
+- a user changed the thermostat from Home Assistant before the room arrived;
+- the thermostat reported **load shedding**, **safety mode** or an **open window** (a VTherm that turns itself off while still asked to heat) before the room arrived.
+
+**Not recorded at all:** a preheat cancelled before its slot (slot moved or removed, scheduler disabled, IHP switched off). A **postponed** preheat goes on being measured: its slot did not change.
+
+### How Is the Percentage Calculated?
+
+1. Each measured preheat gets a **score on a bell curve** of its arrival error: 100 % on the slot, 50 % at the half-width, almost 0 % beyond twice it. Every minute gained counts: there is no threshold where 14 minutes is perfect and 16 minutes is a failure.
+2. The bell is centred on **30 minutes** but slightly **asymmetric**: arriving late leaves the room cold, so lateness costs more. A late room scores 50 % at **24 minutes**, an early one at **37.5 minutes**.
+
+   | Arrival error | Score |
+   |---------------|-------|
+   | on the slot | 100 % |
+   | 15 min early / late | 89 % / 76 % |
+   | 30 min early / late | 64 % / 34 % |
+   | 60 min early / late | 17 % / 1 % |
+
+   A slow room gets a wider bell, in proportion to the time one sensor step (0.1 °C) takes at its slope when that is longer than 15 minutes (20 minutes at 0.3 °C/h): a sensor cannot time it closer.
+3. The confidence is the mean score, **recent preheats weighing more** (a preheat counts half as much every 7 days).
+4. Below **5 measured preheats**, it is scaled down: one preheat right on its slot gives 20 %, not 100 %.
+5. With **no** measured preheat, the sensor is **unknown**: IHP has nothing to judge itself on yet.
+
+Preheats are kept as long as heating cycles (the **Data Retention** setting, 30 days by default). A **learning reset** forgets them: they judged what was learned before.
+
+### Sensor Attributes
+
+| Attribute | Meaning |
+|-----------|---------|
+| `preheats_count` | Measured preheats that count |
+| `within_tolerance_count` | Those that arrived within ±15 minutes (for information) |
+| `median_error_minutes` | Typical error: robust to one odd morning |
+| `mean_error_minutes` | Average error: a **systematic bias** shows here (always late > 0, always early < 0) |
+| `mean_absolute_error_minutes` | Average size of the error, early or late |
+| `last_error_minutes` | Error of the latest counted preheat |
+| `tolerance_minutes` | Nominal tolerance (15) |
+| `priority` | Which miss costs more: `comfort` (lateness, today's only mode) |
 
 **What this means:**
-- A slow room (underfloor heating, for instance) always shows a lower confidence, even when its slope is learned from many cycles
-- The default slope of 2.0 °C/h, used before any cycle is learned, shows 90%: a high confidence does not mean that IHP has learned your room
+- A confidence that rises over the days means IHP is learning your room
+- A low confidence with a positive mean error means the preheats start too late: see [Troubleshooting](TROUBLESHOOTING.md#prediction-confidence-is-low-or-unknown)
 - The confidence does not block anything: IHP preheats whatever its value
-
-To judge whether IHP has learned your room, look at the **Global Learned Heating Slope** and **Contextual Learned Heating Slope** sensors instead.
 
 ### First-Time Setup: Default Behavior
 
@@ -610,7 +647,7 @@ Then check Home Assistant logs for detailed calculations and decision-making.
 | **Heating Cycle** | A period from when heating starts until it stops |
 | **Cycle Detection** | Rules that identify when heating cycles begin and end |
 | **Anticipated Start Time** | When to trigger heating to reach target on time |
-| **Confidence** | An indication based on the slope used and the sensors available |
+| **Confidence** | How close to their slot the preheats IHP drove reached their target, lateness costing more |
 | **Environmental Adjustments** | Tweaks for indoor humidity and solar gain |
 
 ---

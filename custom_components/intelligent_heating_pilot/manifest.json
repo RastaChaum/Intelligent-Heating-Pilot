@@ -2,7 +2,9 @@
   "domain": "intelligent_heating_pilot",
   "name": "Intelligent Heating Pilot",
   "after_dependencies": [
-    "versatile_thermostat"
+    "frontend",
+    "versatile_thermostat",
+    "websocket_api"
   ],
   "codeowners": [
     "@RastaChaum"
@@ -17,5 +19,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/RastaChaum/Intelligent-Heating-Pilot/issues",
   "requirements": [],
-  "version": "0.8.1"
+  "version": "0.9.0"
 }

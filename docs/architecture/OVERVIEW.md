@@ -75,12 +75,98 @@ The next deadline IHP anticipates comes from one question on one port, `ISchedul
 
 A source slot's identity is its entity and the local date of its deadline, not the time, so a snooze keeps the record and any claim made by someone else. A deadline that moves, or a closer one, is handed over (`IPreheatActuator.hand_over`) with no restore in between. An optional hold keeps the record after the deadline (`begin_hold`, `end_hold`) until a timer ends it, unless a scheduler slot comes first.
 
+## Prediction Confidence
+
+The confidence is measured, not derived from the slope (#301). Once per anticipation cycle the
+orchestrator hands `TrackPreheatArrivalUseCase` what control and scheduling decided: the slot
+IHP drives (`ControlPreheatingUseCase.get_driven_timeslot`, none for a compute-only
+scheduler), the next slot and the room temperature. It needs no hook in the actuators:
+
+- a newly driven slot starts an `ArrivalObservation`; each changed room temperature is a reading;
+- a slot that is no longer next before its time, or IHP switched off, drops it (cancelled);
+- a user change or a reported disturbance before arrival marks it left out;
+- once the slot has passed and the room arrived, or 60 minutes after the slot, the pure
+  `ArrivalMeasurementService` turns it into a `PreheatOutcome`.
+
+`PredictionConfidenceService` derives the `PredictionConfidence` from the outcomes: each
+arrival scores on an asymmetric bell (50 % at 30 minutes divided or multiplied by 1.25), the
+side punished harder set by `ArrivalPriority` (comfort today: lateness; economy later:
+earliness); the age-weighted mean score is scaled below five preheats. `IPreheatArrivalStore` keeps the
+observation and the outcomes across restarts; the confidence travels in the existing
+anticipation event, and the WebSocket `preheats` command returns the outcomes.
+
+## Card and Read Model
+
+The Lovelace card (#329) reads what a device learned through a WebSocket API and changes only
+which cycles are learned from.
+
+| Component | Layer | Role |
+| --- | --- | --- |
+| `learning_verdict`, `CycleLearningVerdict` | domain service | Why a cycle is or is not learned from; `is_learnable_cycle` delegates to it |
+| `cycle_record_format` | domain service | A cycle without learning status was stored before 0.7.1, and what it misses |
+| `cycle_exclusion_policy` | domain service | Marks the excluded cycles (`HeatingCycle.excluded`); an `outdated_format` exclusion lapses once the cycle is stored in the current format |
+| `ICycleExclusionStorage` / `HACycleExclusionStorage` | domain port / infrastructure | Exclusions kept apart from the cycles, keyed by start time in UTC |
+| `HeatingCycleLifecycleManager` | application | Applies exclusions to every cycle handed to learning; `relearn_from_stored_cycles()` |
+| `LearningInsightsUseCase`, `ManageCycleExclusionsUseCase` | application | Read model of cycles, hourly slopes, preheat record; exclusion changes then relearning |
+| `websocket_api`, `frontend_registration` | infrastructure | JSON translation of the use cases; card files served under the integration version |
+| `frontend/` | card | Vanilla Web Components and ES modules, no build step, no third-party code |
+
+Excluded cycles are marked, not dropped: an hour whose cycles are all excluded is *rejected*
+and uses the global slope, like an hour whose cycles were all disturbed. When no stored cycle
+is learnable, the learned dead time is forgotten and the configured one applies. Exclusions
+of cycles outside the retention window are pruned at each cycle refresh.
+
+## Cycle Detection Modes
+
+`HeatingCycleService` draws cycles from control signals and measures them with threshold
+rules read one reading at a time (first `+0.2 °C` ends the dead time, first plateau ends the
+heating phase). A single outlier reading can decide the result. A second detection mode reads
+the room, not the controller, except for the anchor (#351). Both implement
+`IHeatingCycleService` and return `HeatingCycle` value objects, so they are interchangeable.
+
+| Mode (`CycleDetectionMode`) | Implementation | How a cycle is found |
+| --- | --- | --- |
+| `thresholds` | `HeatingCycleService` | Control signals and threshold rules; the mode IHP learns from (`LEARNING_DETECTION_MODE`) |
+| `rise_fit` | `RiseCycleExtractionService` over `RiseIdentificationService` | A rise fitted as a whole, converted by `rise_to_cycle`; the cycle carries its `RiseFit` and `identification_verdict` |
+
+The stages of `rise_fit`:
+
+| Component | Layer | Role |
+| --- | --- | --- |
+| `RiseSegmenter` | domain service | Anchors a rise on the start of a heating demand (setpoint step up, heating mode back on, heating resumed after 30 idle minutes far enough below the target) and follows it until the room holds its target, the demand is interrupted, the 6-hour horizon or the end of the data. A load shedding (VTherm `power` preset) of up to 15 minutes is bridged and recorded on the segment; a longer one ends the rise. A heating mode off of up to 15 minutes is bridged too but stays in the heating time, and heating back on after it is no anchor unless the target was raised meanwhile; a longer off ends the rise where it started. The end of a shedding anchors a setpoint step up only when the target is above the one it interrupted. A target lowered for less than 2 minutes is ignored. An interruption is measured when it ends as well as while it lasts |
+| `rise_fit` | domain service | Resamples the rise every minute (last value held, bridged sheddings left out of the heating time) and fits a continuous piecewise-linear model: flat or falling first piece, ramp, optional plateau; hinges searched with prefix sums, variant chosen by BIC |
+| `rise_learnability` | domain service | One verdict per rise: `disturbed`, `not_identifiable` (readings, RMSE, R², amplitude), `implausible_slope` (above 3 × the median learnable slope), else `learnable` |
+| `ICycleIdentifier` / `RiseIdentificationService` | domain port / domain service | The three stages above, producing `HeatingRise` value objects |
+| `heating_state` | domain service | Reads mode, action and disturbance presets of a heating-state record, for both modes |
+
+`learning_verdict` maps the verdict of a rise onto the learning verdicts the card shows
+(`used`, `disturbed`, `not_identifiable`, `implausible_slope`).
+
+`CompareCycleDetectionUseCase` runs every mode on one recorder read of a period (at most
+14 days, read through `HeatingCycleLifecycleManager.read_history`, which shares the extraction
+semaphore and `read_period_history` with the extraction queue). It returns the cycles of one
+mode and a `DetectionSummary` per mode; the user's exclusions apply to the learning mode only.
+Nothing is stored. The card calls it through the `cycles/detect` WebSocket command, and
+`instances` lists the modes of each device.
+
+The mode a device learns from is a learning choice, not a setting:
+`SwitchableCycleDetector` (an `IHeatingCycleService`) delegates to the selected mode and is
+what the lifecycle manager and the extraction queue hold. `ChooseLearningModeUseCase` restores
+the choice at load from `ILearningModeStore` (`HALearningModeStorage`, its own store file, so a
+learning reset keeps it) and, on `cycles/set_learning_mode`, saves it, selects it and relearns:
+`reset_all_learning_data(keep_arrivals=True)` clears cycles, slopes and dead time but keeps
+the measured arrivals and the exclusions. `ArrivalObservation` and `PreheatOutcome` carry the
+`learning_mode` the preheat started under (stored outcomes without it read as the thresholds),
+and `TrackPreheatArrivalUseCase.get_confidence_by_mode` scores each mode on its own preheats.
+Stored cycles keep their `RiseFit` and `identification_verdict`.
+
 ## Key Concepts
 
 - Global LHS: fallback heating slope computed across all valid cycles.
 - Contextual LHS: hour-specific heating slope used when enough local history exists.
 - Dead Time: startup lag excluded from the effective heating duration.
 - Cycle Cache: persisted heating-cycle history used to avoid repeated recorder scans.
+- Heating Rise: a rise of the room temperature anchored on a heating demand, whose dead time and slope are fitted on the whole rise (`rise_fit` detection mode, #351).
 
 ## Related Documentation
 

@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from ...domain.interfaces import IHeatingCycleStorage
 from ...domain.value_objects import HeatingCycleCacheData
 from ...domain.value_objects.heating import HeatingCycle, TariffPeriodDetail
+from ...domain.value_objects.heating_rise import RiseFit, RiseVerdict
 from .base_ha_storage import BaseHAStorageAdapter
 
 if TYPE_CHECKING:
@@ -444,6 +445,10 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
                 else None
             ),
             "plateau_start_temp": cycle.plateau_start_temp,
+            "fit": _fit_to(cycle.fit),
+            "identification_verdict": (
+                cycle.identification_verdict.value if cycle.identification_verdict else None
+            ),
         }
 
         # Serialize tariff details if present
@@ -531,8 +536,50 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             # their slope measured up to the cycle end
             plateau_start_time=self._parse_optional_datetime(cycle_dict.get("plateau_start_time")),
             plateau_start_temp=cycle_dict.get("plateau_start_temp"),
+            # Only cycles detected from the temperature response carry them (#351)
+            fit=_fit_from(cycle_dict.get("fit")),
+            identification_verdict=(
+                RiseVerdict(cycle_dict["identification_verdict"])
+                if cycle_dict.get("identification_verdict")
+                else None
+            ),
         )
 
     def _parse_optional_datetime(self, dt_string: str | None) -> datetime | None:
         """Parse an optional ISO datetime string; None stays None."""
         return self._parse_datetime(dt_string) if dt_string else None
+
+
+def _fit_to(fit: RiseFit | None) -> dict[str, Any] | None:
+    """The fitted model of a rise-fit cycle, as stored (#351)."""
+    if fit is None:
+        return None
+    return {
+        "dead_time_minutes": fit.dead_time_minutes,
+        "slope_per_hour": fit.slope_per_hour,
+        "pre_slope_per_hour": fit.pre_slope_per_hour,
+        "plateau_minutes": fit.plateau_minutes,
+        "start_level": fit.start_level,
+        "rmse": fit.rmse,
+        "r_squared": fit.r_squared,
+        "grid_points": fit.grid_points,
+        "span_minutes": fit.span_minutes,
+    }
+
+
+def _fit_from(raw: dict[str, Any] | None) -> RiseFit | None:
+    """The fitted model of a stored rise-fit cycle; None for a threshold cycle."""
+    if not raw:
+        return None
+    plateau = raw.get("plateau_minutes")
+    return RiseFit(
+        dead_time_minutes=float(raw["dead_time_minutes"]),
+        slope_per_hour=float(raw["slope_per_hour"]),
+        pre_slope_per_hour=float(raw["pre_slope_per_hour"]),
+        plateau_minutes=float(plateau) if plateau is not None else None,
+        start_level=float(raw["start_level"]),
+        rmse=float(raw["rmse"]),
+        r_squared=float(raw["r_squared"]),
+        grid_points=int(raw["grid_points"]),
+        span_minutes=float(raw["span_minutes"]),
+    )

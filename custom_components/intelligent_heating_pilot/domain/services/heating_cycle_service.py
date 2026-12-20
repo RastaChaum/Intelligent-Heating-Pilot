@@ -12,8 +12,6 @@ from typing import Any, NamedTuple, cast
 
 from ..constants import (
     DEAD_TIME_TEMP_RISE_C,
-    DISTURBANCE_PRESETS,
-    LOAD_SHEDDING_PRESET,
     PLATEAU_MIN_DURATION_MINUTES,
     PLATEAU_RISE_TOLERANCE_C,
     TEMP_FLOAT_TOLERANCE_C,
@@ -24,6 +22,13 @@ from ..value_objects.historical_data import (
     HistoricalDataKey,
     HistoricalDataSet,
     HistoricalMeasurement,
+)
+from .cycle_context import average_outdoor_temp
+from .heating_state import (
+    has_disturbance_preset,
+    is_heating_active,
+    is_load_shedding,
+    is_mode_on,
 )
 from .scheduled_slot import scheduled_slot_of_cycle
 
@@ -57,22 +62,6 @@ class PlateauStart(NamedTuple):
 
 # A bridged interruption of a cycle: from its first record to the record it ended on
 Interruption = tuple[datetime, datetime]
-
-
-def _preset_of(measurement: HistoricalMeasurement) -> str | None:
-    """Recorded preset of a heating state record, lower-cased, if it has one."""
-    preset = (measurement.attributes or {}).get("preset_mode")
-    return preset.lower() if isinstance(preset, str) else None
-
-
-def _has_disturbance_preset(measurement: HistoricalMeasurement) -> bool:
-    """Whether a heating state record carries a preset VTherm sets when disturbed."""
-    return _preset_of(measurement) in DISTURBANCE_PRESETS
-
-
-def _is_load_shedding(measurement: HistoricalMeasurement) -> bool:
-    """Whether VTherm was shedding its load: it records the power preset meanwhile."""
-    return _preset_of(measurement) == LOAD_SHEDDING_PRESET
 
 
 def _within(timestamp: datetime, interruptions: Sequence[Interruption]) -> bool:
@@ -109,7 +98,8 @@ class HeatingCycleService(IHeatingCycleService):
             cycle_split_duration_minutes: Duration in minutes to split long heating
                 cycles into smaller sub-cycles for granular analysis. If 0, cycles are not split.
             min_cycle_duration_minutes: Minimum duration for a valid heating cycle.
-            max_cycle_duration_minutes: Maximum duration for a single heating cycle (before splitting).
+            max_cycle_duration_minutes: Longest heating cycle analysed (before splitting): a
+                longer cycle is cut at this duration, not discarded.
             safety_shutoff_grace_minutes: Grace period in minutes for brief heating interruptions:
                 ``hvac_mode`` off (safety or frost-protection cutoff), VTherm load shedding
                 (``power`` preset) and target drops such as an open window (#260).
@@ -437,28 +427,8 @@ class HeatingCycleService(IHeatingCycleService):
         return cycles
 
     def _is_heating_active(self, measurement: HistoricalMeasurement) -> bool:
-        """Determines if the heating system is considered ON from a measurement.
-
-        This logic abstracts whether the entity is a climate control, switch, or binary sensor.
-        """
-        # For action detection, prefer hvac_action attribute when present.
-        attrs = measurement.attributes or {}
-        hvac_action = attrs.get("hvac_action")
-
-        if hvac_action:
-            try:
-                action = hvac_action.lower() if isinstance(hvac_action, str) else None
-
-                if action in ("heating", "preheating"):
-                    return True
-            except Exception:
-                _LOGGER.debug("Error evaluating hvac_action: %s", attrs, exc_info=True)
-
-        # Fallback: non-climate entities (binary sensor, switch) or missing attrs
-        if isinstance(measurement.value, str):
-            state = measurement.value.lower()
-            return state in ("on", "heat", "heating", "true", "1")
-        return bool(measurement.value)
+        """Whether the record says the thermostat is heating (see ``is_heating_active``)."""
+        return is_heating_active(measurement)
 
     def _is_interrupted(
         self,
@@ -490,7 +460,7 @@ class HeatingCycleService(IHeatingCycleService):
         """
         return (
             not mode_on
-            or _is_load_shedding(measurement)
+            or is_load_shedding(measurement)
             or self._is_target_dropped(indoor_temp, target_temp, cycle_target_temp)
         )
 
@@ -509,26 +479,8 @@ class HeatingCycleService(IHeatingCycleService):
         )
 
     def _is_mode_on(self, measurement: HistoricalMeasurement) -> bool:
-        """Determines if the heating system is enabled (mode indicates heating allowed).
-
-        This checks `hvac_mode` against Home Assistant's heating-related modes.
-        Falls back to truthiness of the measurement value when attributes are missing.
-        """
-        attrs = measurement.attributes or {}
-        hvac_mode = attrs.get("hvac_mode")
-
-        if hvac_mode:
-            try:
-                mode = hvac_mode.lower() if isinstance(hvac_mode, str) else None
-                return mode in ("heat", "heat_cool", "auto")
-            except Exception:
-                _LOGGER.debug("Error evaluating hvac_mode: %s", attrs, exc_info=True)
-
-        # Fallback for non-climate entities
-        if isinstance(measurement.value, str):
-            state = measurement.value.lower()
-            return state in ("on", "true", "1")
-        return bool(measurement.value)
+        """Whether the record has a heating ``hvac_mode`` (see ``is_mode_on``)."""
+        return is_mode_on(measurement)
 
     def _get_value_at_time(
         self,
@@ -600,7 +552,6 @@ class HeatingCycleService(IHeatingCycleService):
 
         if not (
             duration_minutes >= self._min_cycle_duration_minutes
-            and duration_minutes <= self._max_cycle_duration_minutes
             and start_indoor_temp is not None
             and end_indoor_temp is not None
             and target_temp is not None
@@ -608,8 +559,18 @@ class HeatingCycleService(IHeatingCycleService):
             _LOGGER.debug("Skipping invalid cycle due to duration or missing temp data.")
             return []
 
-        # Compute energy, runtime and tariff breakdown using helper methods
+        # The slot is looked up over the whole demand: a slot that came due after the cut was
+        # still the one the room was heating for
         data = history_data_set.data
+        scheduled_slot_time = scheduled_slot_of_cycle(
+            data.get(HistoricalDataKey.SCHEDULED_SLOT, []), start_time, end_time, target_temp
+        )
+        if duration_minutes > self._max_cycle_duration_minutes:
+            end_time, end_indoor_temp = self._cut_to_max_duration(
+                start_time, end_time, end_indoor_temp, history_data_set
+            )
+
+        # Compute energy, runtime and tariff breakdown using helper methods
 
         total_energy_kwh = self._compute_energy_kwh(data, start_time, end_time)
         heating_duration_minutes = self._compute_runtime_minutes(
@@ -654,9 +615,6 @@ class HeatingCycleService(IHeatingCycleService):
                 start_time,
                 end_time,
             )
-        scheduled_slot_time = scheduled_slot_of_cycle(
-            data.get(HistoricalDataKey.SCHEDULED_SLOT, []), start_time, end_time, target_temp
-        )
         if scheduled_slot_time is not None:
             _LOGGER.debug(
                 "Cycle from %s to %s was still heating when its slot came due at %s: "
@@ -698,6 +656,43 @@ class HeatingCycleService(IHeatingCycleService):
             return self._split_into_cycles(cycle, history_data_set, split_duration_minutes)
 
         return [cycle]
+
+    def _cut_to_max_duration(
+        self,
+        start_time: datetime,
+        end_time: datetime,
+        end_indoor_temp: float,
+        history_data_set: HistoricalDataSet,
+    ) -> tuple[datetime, float]:
+        """End a cycle longer than the maximum duration at that duration.
+
+        A TPI thermostat often approaches its target at partial power, so a slow preheat
+        lasts hours without any malfunction. Discarding it lost the very cycles that teach
+        IHP to start earlier and left only the fast mornings to learn from. The cut cycle
+        keeps its dead time, heating phase and slope, measured within the cut window.
+
+        Args:
+            start_time: Start of the cycle.
+            end_time: Where the cycle would have ended without the cut.
+            end_indoor_temp: Indoor temperature at that end, kept if none was read before
+                the cut.
+            history_data_set: Historical indoor temperature data.
+
+        Returns:
+            The cut end and the indoor temperature at it.
+        """
+        cut_end = start_time + timedelta(minutes=self._max_cycle_duration_minutes)
+        cut_temp = self._get_value_at_time(
+            history_data_set.data.get(HistoricalDataKey.INDOOR_TEMP, []), cut_end, float
+        )
+        _LOGGER.debug(
+            "Cycle from %s to %s is longer than %d min: cut at %s",
+            start_time,
+            end_time,
+            self._max_cycle_duration_minutes,
+            cut_end,
+        )
+        return cut_end, cut_temp if cut_temp is not None else end_indoor_temp
 
     def _split_into_cycles(
         self,
@@ -810,9 +805,9 @@ class HeatingCycleService(IHeatingCycleService):
         """
         return any(
             start_time <= measurement.timestamp <= end_time
-            and _has_disturbance_preset(measurement)
+            and has_disturbance_preset(measurement)
             and not (
-                _is_load_shedding(measurement)
+                is_load_shedding(measurement)
                 and _within(measurement.timestamp, bridged_interruptions)
             )
             for measurement in data.get(HistoricalDataKey.HEATING_STATE, [])
@@ -824,42 +819,8 @@ class HeatingCycleService(IHeatingCycleService):
         start_time: datetime,
         end_time: datetime,
     ) -> float | None:
-        """Return the time-weighted average outdoor temperature over a cycle window.
-
-        Outdoor readings are a step function: each value holds until the next one.
-        The value in force at ``start_time`` is the last reading at or before it.
-
-        Args:
-            data: Historical measurements by key; uses OUTDOOR_TEMP only.
-            start_time: Start of the window.
-            end_time: End of the window.
-
-        Returns:
-            Average temperature in °C, or None if no reading covers the window.
-        """
-        readings = sorted(
-            (m.timestamp, float(m.value))
-            for m in data.get(HistoricalDataKey.OUTDOOR_TEMP, [])
-            if isinstance(m.value, int | float) and not isinstance(m.value, bool)
-        )
-        current: float | None = None
-        segment_start = start_time
-        weighted_sum = 0.0
-        covered_seconds = 0.0
-        for timestamp, value in readings:
-            if timestamp >= end_time:
-                break
-            if timestamp > start_time and current is not None:
-                seconds = (timestamp - segment_start).total_seconds()
-                weighted_sum += current * seconds
-                covered_seconds += seconds
-            current = value
-            segment_start = max(timestamp, start_time)
-        if current is not None:
-            seconds = (end_time - segment_start).total_seconds()
-            weighted_sum += current * seconds
-            covered_seconds += seconds
-        return weighted_sum / covered_seconds if covered_seconds > 0 else None
+        """Return the time-weighted average outdoor temperature (see ``average_outdoor_temp``)."""
+        return average_outdoor_temp(data, start_time, end_time)
 
     def _compute_energy_kwh(
         self,

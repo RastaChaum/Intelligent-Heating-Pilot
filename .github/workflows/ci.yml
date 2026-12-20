@@ -105,6 +105,9 @@ jobs:
         run: |
           poetry run pytest tests/unit/ -v --cov=custom_components.intelligent_heating_pilot --cov-report=xml --cov-report=term
 
+      - name: Run the card's unit tests
+        run: node --test tests/frontend/*.test.mjs
+
       - name: Upload coverage reports
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: always()

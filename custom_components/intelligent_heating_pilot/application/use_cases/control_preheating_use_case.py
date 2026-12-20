@@ -75,6 +75,9 @@ class ControlPreheatingUseCase:
         self._resumed_slot_id: str | None = None
         self._resume_guard_until: float | None = None
         self._is_preheating_active = False
+        # Whether the climate took the slot's action, so that its arrival can be measured
+        # (#301): a compute-only scheduler applies its action at the slot, not IHP
+        self._driven = False
         self._preheating_target_time: datetime | None = None
         self._active_scheduler_entity: str | None = None
         self._active_timeslot: ScheduledTimeslot | None = None
@@ -137,6 +140,18 @@ class ControlPreheatingUseCase:
         """
         self._on_hold_recovered = callback
 
+    def get_driven_timeslot(self) -> ScheduledTimeslot | None:
+        """Get the slot of the active preheat when IHP drove the climate for it.
+
+        Returns:
+            The slot when the climate took its action (applied directly, or a delegated
+            action whose effect was confirmed); None when no preheat is active or the
+            scheduler is only computed for.
+        """
+        if self._is_preheating_active and self._driven:
+            return self._active_timeslot
+        return None
+
     def get_active_timeslot(self) -> ScheduledTimeslot | None:
         """Get the slot of the active preheating.
 
@@ -171,6 +186,7 @@ class ControlPreheatingUseCase:
         confirmed = result in (ActuationResult.APPLIED, ActuationResult.SKIPPED)
         # Like a start: a command that did not take leaves the preheat inactive, to be retried
         self._is_preheating_active = confirmed
+        self._driven = confirmed
         return confirmed
 
     async def end_hold(self, timeslot: ScheduledTimeslot) -> None:
@@ -223,6 +239,7 @@ class ControlPreheatingUseCase:
         if recovery.outcome is RecoveryOutcome.RESUMED and recovery.timeslot is not None:
             _LOGGER.info("Resuming the preheat in progress for %s", recovery.timeslot.timeslot_id)
             self._is_preheating_active = True
+            self._driven = True
             self._preheating_target_time = recovery.timeslot.target_time
             self._active_scheduler_entity = recovery.timeslot.scheduler_entity
             self._active_timeslot = recovery.timeslot
@@ -335,6 +352,7 @@ class ControlPreheatingUseCase:
 
         if confirmed:
             self._is_preheating_active = True
+            self._driven = result in (ActuationResult.APPLIED, ActuationResult.ATTEMPTED)
             self._preheating_target_time = target_time
             self._active_scheduler_entity = scheduler_entity_id
             self._active_timeslot = timeslot

@@ -10,6 +10,7 @@ from .central_config_reader_interface import ICentralConfigReader
 from .climate_commander_interface import IClimateCommander
 from .climate_data_reader_interface import IClimateDataReader
 from .context_reader_interface import IContextReader
+from .cycle_exclusion_storage_interface import ICycleExclusionStorage
 from .decision_strategy_interface import IDecisionStrategy
 from .device_config_reader_interface import IDeviceConfigReader
 from .environment_reader_interface import IEnvironmentReader
@@ -18,6 +19,7 @@ from .heating_cycle_storage_interface import IHeatingCycleStorage
 from .historical_data_adapter_interface import IHistoricalDataAdapter
 from .lhs_storage_interface import ILhsStorage
 from .preheat_actuator_interface import IPreheatActuator
+from .preheat_arrival_store_interface import IPreheatArrivalStore
 from .preheat_record_store_interface import IPreheatRecordStore
 from .preset_temperature_resolver_interface import IPresetTemperatureResolver
 from .schedule_slot_lookup_interface import IScheduleSlotLookup
@@ -32,6 +34,7 @@ __all__ = [
     "IClimateCommander",
     "IClimateDataReader",
     "IPreheatActuator",
+    "IPreheatArrivalStore",
     "IPresetTemperatureResolver",
     "IWakeUpSourceReader",
     "IPreheatRecordStore",
@@ -40,6 +43,7 @@ __all__ = [
     "ISchedulerReader",
     "IEnvironmentReader",
     "IContextReader",
+    "ICycleExclusionStorage",
     "ILhsStorage",
     "IDecisionStrategy",
     "IHeatingCycleService",
