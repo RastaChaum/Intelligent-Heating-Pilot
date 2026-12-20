@@ -16,9 +16,8 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from homeassistant.util import dt as dt_util
-
 from ...domain.value_objects.slot_action import SlotAction
+from .slot_time import parse_slot_start
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,13 +63,10 @@ class HAClimateSchedulerReader:
 
     @staticmethod
     def _parse_start(raw: Any) -> datetime | None:
-        if not raw:
-            return None
-        parsed = dt_util.parse_datetime(str(raw))
-        if parsed is None:
+        start = parse_slot_start(raw)
+        if start is None and raw:
             _LOGGER.debug("Could not parse next_trigger: %s", raw)
-            return None
-        return parsed if parsed.tzinfo is not None else dt_util.as_local(parsed)
+        return start
 
     def _next_node_entry(self, attributes: Mapping[str, Any]) -> dict[str, Any] | None:
         """Pick the entry of our climate for the next node among all nodes' entries."""

@@ -17,7 +17,6 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
 
 from ...domain.interfaces.preset_temperature_resolver_interface import IPresetTemperatureResolver
 from ...domain.interfaces.schedule_slot_lookup_interface import IScheduleSlotLookup
@@ -26,6 +25,7 @@ from ...domain.value_objects import ScheduledTimeslot, SchedulerKind, SlotAction
 from .chauffage_reader import HAChauffageReader
 from .climate_scheduler_reader import HAClimateSchedulerReader
 from .native_schedule_reader import HANativeScheduleReader, NativeBlock
+from .slot_time import parse_slot_start
 from .utils import get_entity_name
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,9 +155,7 @@ class HAScheduleSlotLookup(IScheduleSlotLookup):
 def _hacs_next(attributes: Mapping[str, Any]) -> tuple[datetime | None, SlotAction | None]:
     """Read HACS Scheduler's next trigger and the action it runs for the climate."""
     raw = attributes.get("next_trigger")
-    start = dt_util.parse_datetime(str(raw)) if raw else None
-    if start is not None and start.tzinfo is None:
-        start = dt_util.as_local(start)
+    start = parse_slot_start(raw)
     actions = attributes.get("actions")
     next_slot = attributes.get("next_slot")
     if (
