@@ -10,16 +10,18 @@ from __future__ import annotations
 import asyncio
 import bisect
 import logging
+from dataclasses import replace
 from datetime import datetime
 
 from ..constants import DEFAULT_TEMP_DELTA_THRESHOLD
 from ..interfaces.cycle_identifier_interface import ICycleIdentifier
-from ..value_objects.heating_rise import HeatingRise, RiseSegment, RiseVerdict
+from ..value_objects.heating_rise import HeatingRise, RiseEnd, RiseSegment, RiseVerdict
 from ..value_objects.historical_data import (
     HistoricalDataKey,
     HistoricalDataSet,
     HistoricalMeasurement,
 )
+from .foreign_heat import foreign_heat_onset
 from .heating_state import has_disturbance_preset, is_load_shedding
 from .rise_fit import fit_rise, resample_hold
 from .rise_learnability import fit_verdict, flag_implausible_slopes
@@ -76,6 +78,7 @@ class RiseIdentificationService(ICycleIdentifier):
         states: list[HistoricalMeasurement],
     ) -> HeatingRise:
         """Fit one segment and give it its verdict."""
+        segment = _without_foreign_heat(segment, indoors, indoor_times)
         values = resample_hold(
             indoors, segment.anchor_time, segment.end_time, skipped=segment.sheddings
         )
@@ -94,6 +97,18 @@ class RiseIdentificationService(ICycleIdentifier):
             disturbed=disturbed,
             verdict=verdict,
         )
+
+
+def _without_foreign_heat(
+    segment: RiseSegment, indoors: list[Reading], indoor_times: list[datetime]
+) -> RiseSegment:
+    """The segment, ended where heat the heater cannot explain starts, if any (#310)."""
+    first = bisect.bisect_left(indoor_times, segment.anchor_time)
+    last = bisect.bisect_right(indoor_times, segment.end_time)
+    onset = foreign_heat_onset(indoors[first:last])
+    if onset is None:
+        return segment
+    return replace(segment, end_time=onset, end_reason=RiseEnd.FOREIGN_HEAT)
 
 
 def _disturbs(segment: RiseSegment, state: HistoricalMeasurement) -> bool:

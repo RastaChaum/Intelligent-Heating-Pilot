@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sudden heat from a shower or an oven is left out of the rise fit** (#310) – A rise that jumps at least 1 °C within 15 minutes, three times faster than it was warming, ends where the jump starts. A jump before the room started warming, and gradual sun gain, are not detected. The *thresholds* mode is unchanged.
+
+### Added
+
 - **Read past days again from the recorder** (#352) – New WebSocket command `cycles/reextract` (administrators only), for devices that already lost cycles to the bug below. It reads up to 14 finished days again, stores the cycles that were missing and learns from them at once. The cycles already stored are kept, even if the recorder has purged these days since. The card does not offer it yet. See the [card guide](docs/users/CARD.md#for-custom-dashboards-the-websocket-api).
 
 ### Fixed

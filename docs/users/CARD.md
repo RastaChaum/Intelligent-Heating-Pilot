@@ -143,7 +143,9 @@ chooses what it shows:
   one makes the cycle disturbed. The heating switched off for up to 15 minutes (a central load
   shedding does it again and again during a preheat) and a target lowered for less than
   2 minutes (a scheduler applying two slots in a row) do not end the cycle either. A comfort
-  slot applied during a load shedding starts the cycle when the shedding ends.
+  slot applied during a load shedding starts the cycle when the shedding ends. When the room
+  suddenly warms at least 1 °C within 15 minutes, three times faster than it was warming (a
+  shower, the oven), the cycle ends where that jump starts, and only the part before is measured.
 
 With a live mode, the card reads the period from the recorder, runs every mode on it and
 shows them side by side: cycles detected, learnable ones, their median slope and dead time.

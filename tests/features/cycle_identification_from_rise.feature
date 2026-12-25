@@ -95,3 +95,10 @@ Feature: Heating rises are identified from the temperature response of the room
     Then IHP learns again from that day, with 1 cycle it uses
     And the learned cycle has a heating slope of 0.33 °C/h, within 0.03 °C/h
     And IHP still learns from the rise fit after a restart
+
+  Scenario: A shower during a preheat is left out of what the room learns
+    Given a bathroom warming by 0.6 °C per hour until a shower after 90 minutes
+    When IHP identifies the heating rises
+    Then the rise stops where the shower starts
+    And the rise has a heating slope of 0.6 °C/h, within 0.05 °C/h
+    And the rise is learnable

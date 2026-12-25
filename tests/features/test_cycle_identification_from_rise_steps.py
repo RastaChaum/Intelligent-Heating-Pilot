@@ -434,3 +434,28 @@ def then_mode_restored(rise_context: dict[str, Any]) -> None:
 
     restarted = ChooseLearningModeUseCase(DEVICE_ID, _detector(), rise_context["mode_store"], noop)
     assert asyncio.run(restarted.restore()) is CycleDetectionMode.RISE_FIT
+
+
+# ---------------------------------------------------------------------------
+# Heat from another source (#310)
+# ---------------------------------------------------------------------------
+
+
+SHOWER_ANCHOR = DAY + timedelta(hours=6)
+
+
+@given("a bathroom warming by 0.6 °C per hour until a shower after 90 minutes")
+def given_shower(rise_context: dict[str, Any]) -> None:
+    builder = ClimateHistoryBuilder(SHOWER_ANCHOR - timedelta(minutes=10))
+    builder.state(0).target(0, 18.0).indoor(0, 18.0)
+    builder.state(10, action="heating").target(10, 22.0)
+    builder.indoor_curve(11, 100, ramp(18.0, hinge_minute=30, slope_per_hour=0.6))
+    builder.indoor(103, 20.0).indoor(106, 21.2).indoor(110, 22.0)
+    rise_context["history"] = builder
+
+
+@then("the rise stops where the shower starts")
+def then_stops_at_shower(rise_context: dict[str, Any]) -> None:
+    [rise] = rise_context["rises"]
+    assert rise.segment.end_reason is RiseEnd.FOREIGN_HEAT
+    assert rise.end_time <= SHOWER_ANCHOR + timedelta(minutes=90)

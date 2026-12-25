@@ -87,8 +87,15 @@ RISE_MIN_AMPLITUDE_C = 0.2
 # Lower bound of the residual level when comparing models: a staircase of rounded readings can
 # be fitted almost exactly, which would make the log-likelihood diverge.
 RISE_RMSE_FLOOR_C = 0.02
+# Heat from another source (#310): a gain of at least this much within the window, this many
+# times faster than the rise was warming before, ends the rise where the jump starts. A pace
+# is only known once the rise has gained enough.
+FOREIGN_HEAT_MIN_RISE_C = 1.0
+FOREIGN_HEAT_WINDOW_MINUTES = 15
+FOREIGN_HEAT_PACE_RATIO = 3.0
+FOREIGN_HEAT_MIN_PACE_GAIN_C = 0.2
 # A slope this many times the reference slope is implausible: heat from the sun or cooking
-# inflated it (until #310 removes it). The reference needs this many learnable rises.
+# inflated it, and no sharp jump told it apart (#310). The reference needs this many learnable rises.
 RISE_IMPLAUSIBLE_SLOPE_RATIO = 3.0
 RISE_PLAUSIBILITY_MIN_REFERENCES = 3
 
