@@ -16,7 +16,10 @@ from ..constants import (
     PLATEAU_RISE_TOLERANCE_C,
     TEMP_FLOAT_TOLERANCE_C,
 )
-from ..interfaces.heating_cycle_service_interface import IHeatingCycleService
+from ..interfaces.heating_cycle_service_interface import (
+    IHeatingCycleService,
+    MissingHistoryError,
+)
 from ..value_objects.heating import HeatingCycle, TariffPeriodDetail
 from ..value_objects.historical_data import (
     HistoricalDataKey,
@@ -150,7 +153,7 @@ class HeatingCycleService(IHeatingCycleService):
             A list of HeatingCycle value objects.
 
         Raises:
-            ValueError: If critical historical data keys are missing from the dataset.
+            MissingHistoryError: If critical historical data keys are missing from the dataset.
         """
         _LOGGER.debug("Extracting heating cycles from %s to %s", start_time, end_time)
 
@@ -1117,7 +1120,7 @@ class HeatingCycleService(IHeatingCycleService):
             history_data_set: Dataset to validate
 
         Raises:
-            ValueError: If any critical key is missing with detailed diagnostic info
+            MissingHistoryError: If any critical key is missing, with detailed diagnostic info
         """
         required_keys = [
             HistoricalDataKey.INDOOR_TEMP,
@@ -1134,7 +1137,7 @@ class HeatingCycleService(IHeatingCycleService):
                 missing_values,
                 [k.value for k in available_keys],
             )
-            raise ValueError(
+            raise MissingHistoryError(
                 f"Missing critical historical data keys: {missing_values}. "
                 f"Available data: {[k.value for k in available_keys]}. "
                 f"Ensure the climate entity has required attributes: "

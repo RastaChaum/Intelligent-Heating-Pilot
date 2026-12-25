@@ -22,3 +22,14 @@ Feature: Learning history survives Recorder failures and shutdowns
     When IHP extracts the period
     Then the extraction stops
     And the period is not marked as explored
+
+  Scenario: Cycles that could not be saved are extracted again later
+    Given the room was heated during that period
+    And the heating cycles cannot be saved
+    When IHP extracts the period
+    Then the period is not marked as explored
+
+  Scenario: One day that cannot be processed does not cost the other days
+    Given the third day of that period cannot be processed
+    When IHP extracts the period
+    Then every day but the third is marked as explored

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import date
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -51,6 +52,7 @@ from .domain.value_objects.cycle_detection_mode import (
     DEFAULT_LEARNING_DETECTION_MODE,
     CycleDetectionMode,
 )
+from .domain.value_objects.reextraction_report import ReextractionReport
 from .infrastructure.adapters import (
     HAClimateCommander,
     HAClimateDataReader,
@@ -948,6 +950,20 @@ class HeatingApplication:
         if self._learning_mode_choice is None:
             raise RuntimeError("The device is not loaded")
         return await self._learning_mode_choice.choose(mode)
+
+    async def async_reextract_cycles(self, start_date: date, end_date: date) -> ReextractionReport:
+        """Read past days again from the recorder, to recover lost cycles (#352).
+
+        Returns:
+            What was found, stored, and could not be processed.
+
+        Raises:
+            RuntimeError: If the device is not loaded, or is unloaded or reset meanwhile.
+            ValueError: If the period cannot be read again.
+        """
+        if self._heating_cycle_manager is None:
+            raise RuntimeError("The device is not loaded")
+        return await self._heating_cycle_manager.reextract_days(start_date, end_date)
 
     @property
     def cycle_detection(self) -> CompareCycleDetectionUseCase | None:

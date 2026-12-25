@@ -29,6 +29,7 @@ from ..domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ..domain.value_objects.preheat_record import PreheatRecord
+from ..domain.value_objects.reextraction_report import ReextractionReport
 from .adapters.central_entry import is_central_entry
 
 if TYPE_CHECKING:
@@ -80,6 +81,13 @@ SET_LEARNING_MODE_SCHEMA: dict[Any, Any] = {
     vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
 }
 
+REEXTRACT_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/reextract",
+    vol.Required(ENTRY_ID): str,
+    vol.Required("start_date"): cv.date,
+    vol.Required("end_date"): cv.date,
+}
+
 
 def _entry_schema(command: str) -> dict[Any, Any]:
     """Schema of a command that targets one IHP device."""
@@ -102,6 +110,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
         ws_set_learning_mode,
+        ws_reextract_cycles,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -310,6 +319,28 @@ async def ws_set_learning_mode(
     )
 
 
+@websocket_api.websocket_command(REEXTRACT_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_coordinator
+async def ws_reextract_cycles(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: HeatingApplication,
+) -> None:
+    """Read past days again from the recorder and store the cycles that were missing (#352)."""
+    try:
+        report = await coordinator.async_reextract_cycles(msg["start_date"], msg["end_date"])
+    except ValueError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    except RuntimeError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+        return
+    connection.send_result(msg["id"], serialize_reextraction(report))
+
+
 # ---------------------------------------------------------------------------
 # JSON translation
 # ---------------------------------------------------------------------------
@@ -453,6 +484,17 @@ def _fit_values(cycle: HeatingCycle) -> dict[str, Any] | None:
         "rmse": _rounded(fit.rmse),
         "r_squared": _rounded(fit.r_squared),
         "points": fit.grid_points,
+    }
+
+
+def serialize_reextraction(report: ReextractionReport) -> dict[str, Any]:
+    """Translate the outcome of a requested re-extraction into JSON."""
+    return {
+        "start_date": report.start_date.isoformat(),
+        "end_date": report.end_date.isoformat(),
+        "found": report.cycles_found,
+        "added": report.cycles_added,
+        "failed_days": [day.isoformat() for day in report.failed_days],
     }
 
 

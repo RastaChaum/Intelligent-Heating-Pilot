@@ -7,9 +7,9 @@ learning runs on in-memory storage.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -43,6 +43,9 @@ from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_dete
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.historical_data import (
     HistoricalDataSet,
+)
+from custom_components.intelligent_heating_pilot.domain.value_objects.reextraction_report import (
+    ReextractionReport,
 )
 from custom_components.intelligent_heating_pilot.heating_application import HeatingApplication
 from custom_components.intelligent_heating_pilot.infrastructure.websocket_api import (
@@ -514,3 +517,74 @@ async def test_preheats_give_the_confidence_of_each_learning_mode(
     assert by_mode["rise_fit"]["preheats_count"] == 1
     assert by_mode["rise_fit"]["median_error_minutes"] == 3.0
     assert result["outcomes"][0]["learning_mode"] == "rise_fit"
+
+
+def _with_reextraction(hass: HomeAssistant, **behaviour: Any) -> AsyncMock:
+    """Give the loaded device a cycle manager whose re-extraction behaves as told."""
+    manager = Mock(reextract_days=AsyncMock(**behaviour))
+    hass.data[DOMAIN][DEVICE_ID]._heating_cycle_manager = manager
+    return manager.reextract_days
+
+
+REEXTRACT = {
+    "type": f"{DOMAIN}/cycles/reextract",
+    "entry_id": DEVICE_ID,
+    "start_date": "2026-11-28",
+    "end_date": "2026-11-30",
+}
+
+
+async def test_an_administrator_reads_past_days_again(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
+) -> None:
+    """Days explored without their cycles are recovered (#352)."""
+    first, last = date(2026, 11, 28), date(2026, 11, 30)
+    reextract = _with_reextraction(
+        hass, return_value=ReextractionReport(first, last, 5, 4, (date(2026, 11, 29),))
+    )
+    client = await hass_ws_client(hass)
+
+    response = await _call(client, **REEXTRACT)
+
+    reextract.assert_awaited_once_with(first, last)
+    assert response["result"] == {
+        "start_date": "2026-11-28",
+        "end_date": "2026-11-30",
+        "found": 5,
+        "added": 4,
+        "failed_days": ["2026-11-29"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ValueError("Only finished days"), "invalid_format"),
+        (RuntimeError("interrupted"), "home_assistant_error"),
+    ],
+)
+async def test_a_reextraction_that_cannot_run_says_why(
+    hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any, error: Exception, code: str
+) -> None:
+    _with_reextraction(hass, side_effect=error)
+    client = await hass_ws_client(hass)
+
+    response = await _call(client, **REEXTRACT)
+
+    assert response["error"]["code"] == code
+    assert response["error"]["message"] == str(error)
+
+
+async def test_only_an_administrator_reads_past_days_again(
+    hass: HomeAssistant,
+    stack: LearningStack,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+) -> None:
+    reextract = _with_reextraction(hass)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    response = await _call(client, **REEXTRACT)
+
+    assert response["error"]["code"] == "unauthorized"
+    reextract.assert_not_awaited()

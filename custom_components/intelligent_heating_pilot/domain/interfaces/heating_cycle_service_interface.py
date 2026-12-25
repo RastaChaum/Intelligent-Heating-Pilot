@@ -9,6 +9,14 @@ from ..value_objects.heating import HeatingCycle
 from ..value_objects.historical_data import HistoricalDataSet
 
 
+class MissingHistoryError(ValueError):
+    """Raised when a history that was read lacks the data cycles are detected from.
+
+    Typically the Recorder purged the period. Unlike any other extraction error, it
+    establishes that the period has no cycle to give: reading it again cannot help (#352).
+    """
+
+
 class IHeatingCycleService(ABC):
     """Abstract interface for extracting heating cycles from historical data."""
 
@@ -33,5 +41,8 @@ class IHeatingCycleService(ABC):
 
         Returns:
             A list of HeatingCycle value objects.
+
+        Raises:
+            MissingHistoryError: If the history lacks the data cycles are detected from.
         """
         pass
