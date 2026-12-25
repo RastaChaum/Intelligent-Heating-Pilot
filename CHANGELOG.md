@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Read past days again from the recorder** (#352) – New WebSocket command `cycles/reextract` (administrators only), for devices that already lost cycles to the bug below. It reads up to 14 finished days again, stores the cycles that were missing and learns from them at once. The cycles already stored are kept, even if the recorder has purged these days since. The card does not offer it yet. See the [card guide](docs/users/CARD.md#for-custom-dashboards-the-websocket-api).
+- **Read past days again from the recorder** (#352) – New WebSocket command `cycles/reextract` (administrators only), for devices that already lost cycles to the bug below. It reads up to 14 finished days again, stores the cycles that were missing and learns from them at once. The cycles already stored are kept, even if the recorder has purged these days since. In the card, **Read these days again** does it for the period shown. See the [card guide](docs/users/CARD.md#reading-days-again).
 
 ### Fixed
 

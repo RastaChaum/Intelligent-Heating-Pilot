@@ -203,6 +203,15 @@ still in the recorder (10 days by default), in the current format, which are the
 from again. Without a reset, the excluded cycles stay excluded until they leave the retention
 window. **Learn from them again** undoes the exclusion of all of them.
 
+### Reading days again
+
+If the room heated but the days have no cycle, an administrator can choose **Read these days
+again**, under the period of the cycle list. IHP reads the finished days of that period from
+the recorder, within the retention, adds the cycles that were missing and learns from them.
+The stored cycles are kept. The card then says how many cycles it found and added, and which
+days it could not read. It needs the recorder to still have these days (10 days by default).
+The button is shown when the list covers the period of the timeline.
+
 ## Resetting the learning
 
 **Reset learning**, at the bottom of the card, calls the `intelligent_heating_pilot.reset_learning`
