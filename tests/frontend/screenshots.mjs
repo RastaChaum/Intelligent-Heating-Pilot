@@ -136,6 +136,25 @@ try {
   expect(days === 1, `phone: the timeline shows ${days} days by default`);
   await checkBrowser.close();
 }
+// Reading the days of a past period again (#352)
+{
+  const checkBrowser = await chromium.launch();
+  const expect = (ok, message) => ok || problems.push(message);
+  const page = await checkBrowser.newPage({ viewport: { width: 1140, height: 1000 } });
+  page.on("pageerror", (err) => problems.push(`reread: ${err.message}`));
+  await page.goto(`${base}?lang=en&width=1100`);
+  await page.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector('[data-action="reread"]'), null, { timeout: 5000 })
+    .catch(() => problems.push("reread: no button for the period shown"));
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="reread"]').click());
+  await page.waitForFunction(() => window.ihpCard.shadowRoot.querySelector(".reread .report"), null, { timeout: 5000 })
+    .catch(() => problems.push("reread: no report"));
+  const report = await page.evaluate(() => window.ihpCard.shadowRoot.querySelector(".reread .report")?.innerText || "");
+  expect(report.includes("added: 2"), `reread: report is ${report}`);
+  await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="all"]').click());
+  expect(!(await page.evaluate(() => !!window.ihpCard.shadowRoot.querySelector('[data-action="reread"]'))),
+    "reread: offered while listing every cycle");
+  await checkBrowser.close();
+}
 // Switching the cycle list to a detection mode run live, and comparing the modes (#351)
 {
   const checkBrowser = await chromium.launch();
