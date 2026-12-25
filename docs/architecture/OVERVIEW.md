@@ -126,8 +126,8 @@ the room, not the controller, except for the anchor (#351). Both implement
 
 | Mode (`CycleDetectionMode`) | Implementation | How a cycle is found |
 | --- | --- | --- |
-| `thresholds` | `HeatingCycleService` | Control signals and threshold rules; the mode IHP learns from (`LEARNING_DETECTION_MODE`) |
-| `rise_fit` | `RiseCycleExtractionService` over `RiseIdentificationService` | A rise fitted as a whole, converted by `rise_to_cycle`; the cycle carries its `RiseFit` and `identification_verdict` |
+| `thresholds` | `HeatingCycleService` | Control signals and threshold rules |
+| `rise_fit` | `RiseCycleExtractionService` over `RiseIdentificationService` | A rise fitted as a whole, converted by `rise_to_cycle`; the cycle carries its `RiseFit` and `identification_verdict`. The mode IHP learns from until another is chosen (`DEFAULT_LEARNING_DETECTION_MODE`, #353) |
 
 The stages of `rise_fit`:
 

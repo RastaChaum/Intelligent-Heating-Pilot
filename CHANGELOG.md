@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **IHP learns from the rise fit by default** (#353) – A device for which no detection mode was ever chosen now learns from the *rise fit*, so one noisy reading or a coarse sensor no longer drops a preheat or shortens its dead time. Stored cycles are kept and age out of the retention period: nothing is forgotten on upgrade. To relearn from the recorder at once, call `reset_learning` (only the history the recorder still has is read). A device whose administrator chose a mode keeps it. **Safety Shutoff Grace Period**, **Minimum** and **Maximum Cycle Duration** and **Cycle Split Duration** apply to the *thresholds* mode only, which can still be chosen in the card.
+
 ### Added
 
 - **Read past days again from the recorder** (#352) – New WebSocket command `cycles/reextract` (administrators only), for devices that already lost cycles to the bug below. It reads up to 14 finished days again, stores the cycles that were missing and learns from them at once. The cycles already stored are kept, even if the recorder has purged these days since. The card does not offer it yet. See the [card guide](docs/users/CARD.md#for-custom-dashboards-the-websocket-api).
