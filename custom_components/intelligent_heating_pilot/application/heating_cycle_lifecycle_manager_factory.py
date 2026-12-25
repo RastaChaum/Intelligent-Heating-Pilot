@@ -18,6 +18,7 @@ from ..infrastructure.adapters.outdoor_temperature_history_reader import (
 from ..infrastructure.adapters.scheduled_slot_history_reader import (
     HAScheduledSlotHistoryReader,
 )
+from ..infrastructure.adapters.utils import get_entity_name
 from ..infrastructure.adapters.vtherm_attribute_mapper import VThermAttributeMapper
 from ..infrastructure.recorder_queue import get_extraction_semaphore, get_recorder_queue
 from .heating_cycle_lifecycle_manager import HeatingCycleLifecycleManager
@@ -135,6 +136,7 @@ class HeatingCycleLifecycleManagerFactory:
             extraction_semaphore=get_extraction_semaphore(hass),
             on_extraction_complete_callback=on_extraction_complete_callback,
             cycle_exclusion_storage=cycle_exclusion_storage,
+            device_name=lambda: get_entity_name(hass, climate_entity_id),
         )
 
         return manager

@@ -9,6 +9,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from custom_components.intelligent_heating_pilot.domain.interfaces.heating_cycle_service_interface import (
+    MissingHistoryError,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating import (
     HeatingCycle,
 )
@@ -577,7 +580,7 @@ class TestRecordingExtractionQueueErrorHandling:
 
         async def mock_extract_period(start_date: date, end_date: date) -> list[HeatingCycle]:
             if start_date == date(2024, 1, 17):
-                failed_dates.append(start_date)
+                failed_dates.append((start_date, end_date))
                 raise ValueError("Extraction error for this week")
             return []
 
@@ -590,7 +593,11 @@ class TestRecordingExtractionQueueErrorHandling:
         # Should have processed all 3 weeks, 1 failed, 2 succeeded
         assert extraction_queue._extracted_count == 2
         assert extraction_queue._failed_count == 1
-        assert failed_dates == [date(2024, 1, 17)]
+        # The failed week is tried again day by day, and its first day fails again
+        assert failed_dates == [
+            (date(2024, 1, 17), date(2024, 1, 23)),
+            (date(2024, 1, 17), date(2024, 1, 17)),
+        ]
 
     @pytest.mark.asyncio
     async def test_queue_logs_error_on_failure(
@@ -1145,7 +1152,7 @@ class TestRecordingExtractionQueueProgressAccuracy:
         REGRESSION: Before this fix, failed/empty periods were never marked as explored,
         causing them to be retried on every HA restart indefinitely. This is critical
         for periods where the Recorder has purged data (beyond purge_keep_days) — they
-        would generate a ValueError but still need to be marked as explored.
+        would generate a MissingHistoryError but still need to be marked as explored.
         """
         on_period_explored_calls: list[tuple[date, date]] = []
 
@@ -1165,9 +1172,9 @@ class TestRecordingExtractionQueueProgressAccuracy:
         end_date = date(2024, 1, 7)
         await queue.populate_queue(start_date, end_date)
 
-        # Mock _extract_period to raise ValueError (simulates Recorder returning no data)
+        # Mock _extract_period to raise MissingHistoryError (simulates Recorder returning no data)
         async def failing_extract(s: date, e: date) -> list:
-            raise ValueError("missing REQUIRED data keys: indoor_temperature")
+            raise MissingHistoryError("missing REQUIRED data keys: indoor_temperature")
 
         queue._extract_period = failing_extract
 
@@ -1297,7 +1304,7 @@ class TestRecordingExtractionQueueHistoryReadFailures:
         explored: list[tuple[date, date]] = []
         service = Mock()
         service.extract_heating_cycles = AsyncMock(
-            side_effect=ValueError("Missing critical historical data keys")
+            side_effect=MissingHistoryError("Missing critical historical data keys")
         )
         queue = _queue_with([_empty_adapter()], service, explored)
         await queue.populate_queue(date(2024, 1, 1), date(2024, 1, 7))
@@ -1403,3 +1410,120 @@ class TestClimateWithoutHvacAction:
         await queue._extract_period(date(2024, 1, 1), date(2024, 1, 7))
 
         service.extract_heating_cycles.assert_called_once()
+
+
+# ============================================================================
+# Days Explored Without Their Cycles (#352)
+# ============================================================================
+
+FIRST, MIDDLE, LAST = date(2026, 11, 28), date(2026, 11, 29), date(2026, 11, 30)
+
+
+class TestDaysAreExploredOnlyOnceTheirCyclesAreStored:
+    """An explored day is never read again, so an error must not mark it explored."""
+
+    @staticmethod
+    def _queue(
+        extract: Mock, explored: list[tuple[date, date]], stored: AsyncMock
+    ) -> RecordingExtractionQueue:
+        async def capture_explored(start: date, end: date) -> None:
+            explored.append((start, end))
+
+        queue = RecordingExtractionQueue(
+            device_id="entry_id",
+            entity_id="climate.mezzanine",
+            historical_adapters=[],
+            on_cycles_extracted=stored,
+            on_period_explored=capture_explored,
+            task_range_days=3,
+            device_name=lambda: "Mezzanine",
+        )
+        queue._extract_period = extract
+        return queue
+
+    @pytest.mark.asyncio
+    async def test_a_storage_failure_leaves_the_period_unexplored(
+        self, sample_heating_cycles: list[HeatingCycle]
+    ) -> None:
+        explored: list[tuple[date, date]] = []
+        extract = AsyncMock(return_value=sample_heating_cycles)
+        queue = self._queue(extract, explored, AsyncMock(side_effect=OSError("disk full")))
+        await queue.populate_queue(FIRST, LAST)
+
+        await queue.run_queue()
+
+        assert explored == []
+        assert queue.unexplored_days == (FIRST, MIDDLE, LAST)
+        assert await queue.get_progress() == (0, 1, False)
+        # Reading the history again would not help the storage
+        extract.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_one_failing_day_does_not_cost_its_neighbours(
+        self, sample_heating_cycles: list[HeatingCycle], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        explored: list[tuple[date, date]] = []
+        stored = AsyncMock()
+
+        async def extract(start: date, end: date) -> list[HeatingCycle]:
+            if start <= MIDDLE <= end:
+                raise RuntimeError("unexpected reading")
+            return sample_heating_cycles
+
+        queue = self._queue(extract, explored, stored)
+        await queue.populate_queue(FIRST, LAST)
+
+        with caplog.at_level(logging.WARNING):
+            await queue.run_queue()
+
+        assert explored == [(FIRST, FIRST), (LAST, LAST)]
+        assert queue.unexplored_days == (MIDDLE,)
+        assert stored.await_count == 2
+        assert "[Mezzanine] 2026-11-29 to 2026-11-29 left unexplored" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_transient_error_costs_nothing(self) -> None:
+        explored: list[tuple[date, date]] = []
+        extract = AsyncMock(side_effect=[RuntimeError("busy"), [], [], []])
+        queue = self._queue(extract, explored, AsyncMock())
+        await queue.populate_queue(FIRST, LAST)
+
+        await queue.run_queue()
+
+        assert explored == [(FIRST, FIRST), (MIDDLE, MIDDLE), (LAST, LAST)]
+        assert queue.unexplored_days == ()
+        assert await queue.get_progress() == (1, 1, False)
+
+    @pytest.mark.asyncio
+    async def test_a_purged_period_is_explored_with_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        explored: list[tuple[date, date]] = []
+        extract = AsyncMock(side_effect=MissingHistoryError("no indoor temperature"))
+        queue = self._queue(extract, explored, AsyncMock())
+        await queue.populate_queue(FIRST, LAST)
+
+        with caplog.at_level(logging.WARNING):
+            await queue.run_queue()
+
+        assert explored == [(FIRST, LAST)]
+        assert queue.unexplored_days == ()
+        extract.assert_awaited_once()
+        assert "[Mezzanine] No usable history from 2026-11-28 to 2026-11-30" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_queue_stops_between_days(self) -> None:
+        explored: list[tuple[date, date]] = []
+
+        async def extract(start: date, end: date) -> list[HeatingCycle]:
+            if start < end:
+                raise RuntimeError("bad week")
+            await queue.cancel_queue()
+            return []
+
+        queue = self._queue(extract, explored, AsyncMock())
+        await queue.populate_queue(FIRST, LAST)
+
+        await queue.run_queue()
+
+        assert explored == [(FIRST, FIRST)]

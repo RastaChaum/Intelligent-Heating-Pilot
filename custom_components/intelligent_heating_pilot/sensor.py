@@ -201,9 +201,9 @@ class IntelligentHeatingPilotAnticipationTimeSensor(IntelligentHeatingPilotSenso
                 "blocked_schedulers": data.get("blocked_schedulers", []),
             }
             _LOGGER.info(
-                "Anticipated start time updated: %s (confidence: %.2f)",
+                "Anticipated start time updated: %s (confidence: %s)",
                 self._anticipated_start,
-                data.get("confidence_level", 0.0),
+                data.get("confidence_level"),
             )
 
 

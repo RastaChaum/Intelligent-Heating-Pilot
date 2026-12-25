@@ -194,3 +194,17 @@ def test_next_schedule_time_parsed_from_event(coordinator: Mock, config_entry: M
     sensor._handle_anticipation_event(_event())
 
     assert sensor.native_value == datetime.fromisoformat("2026-01-15T07:00:00+00:00")
+
+
+def test_an_unknown_confidence_does_not_break_the_log(
+    coordinator: Mock, config_entry: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The event carries the key with None until a confidence is known (#352)."""
+    sensor = IntelligentHeatingPilotAnticipationTimeSensor(coordinator, config_entry, DEVICE_NAME)
+
+    with caplog.at_level(logging.INFO):
+        sensor._handle_anticipation_result(_event_data(confidence_level=None))
+
+    # getMessage() formats the record: it raises on a format that does not accept None
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("(confidence: None)" in message for message in messages)

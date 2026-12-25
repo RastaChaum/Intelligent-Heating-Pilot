@@ -232,7 +232,7 @@ cycles = await get_cycles_for_target_time(device_id, target_time)
 
 ```python
 # Example: one day of cycles delivered by RecordingExtractionQueue
-# (startup / 24h refresh / on-demand extraction)
+# (startup / 24h refresh / re-extraction on request)
 await _on_cycles_extracted(cycles)
 
 # Cache write order:
@@ -249,6 +249,27 @@ await _on_cycles_extracted(cycles)
 Pruning in `refresh_heating_cycle_cache()` runs steps 2–7 on the remaining cycles; when
 nothing is pruned, only step 7 runs.
 `_persist_learned_dead_time()` is the only place a learned dead time is stored.
+
+### 5.3 Explored Days
+
+`explored_dates` is the single source of truth for what still needs extracting: an explored day
+is never extracted again. `RecordingExtractionQueue` therefore marks a day explored only in two
+cases (#352):
+
+| Outcome of the extraction | Day explored? |
+| --- | --- |
+| Cycles stored, or none found | Yes |
+| `MissingHistoryError`: the history lacks the data cycles are detected from (purged) | Yes, with a warning |
+| `HistoryFetchError`: the Recorder could not be read | No, retried by the daily refresh |
+| Any other extraction error | The days of the period are tried one by one; those that fail are not explored |
+| Cycles that could not be stored (step 1 above) | No, retried by the daily refresh |
+
+A failure of steps 3–7 does not matter here: the cycles are stored, and the next learning uses
+them. Today is never marked explored, although the daily refresh reads it.
+
+`HeatingCycleLifecycleManager.reextract_days()` removes days from `explored_dates` and extracts
+them again on request. Stored cycles are never removed, and win over an extracted cycle that
+overlaps them.
 
 ---
 

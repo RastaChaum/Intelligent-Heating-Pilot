@@ -236,5 +236,6 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 | `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |
+| `cycles/reextract` | `entry_id`, `start_date`, `end_date` | reads past days again from the recorder and stores the cycles that were missing (at most 14 days, yesterday at the latest): how many cycles were `found` and `added`, and the `failed_days` IHP will retry by itself (administrators only) |
 
 A cycle is identified by its start time (`id`, ISO 8601 in UTC).

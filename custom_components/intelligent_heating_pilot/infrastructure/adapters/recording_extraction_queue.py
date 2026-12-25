@@ -14,7 +14,7 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 try:
     from homeassistant.util import dt as dt_util
@@ -22,6 +22,7 @@ except ImportError:
     dt_util = None  # type: ignore[assignment]  # optional import: tests run without HA
 
 from ...const import DEFAULT_TASK_RANGE_DAYS
+from ...domain.interfaces.heating_cycle_service_interface import MissingHistoryError
 from ...domain.services.history_reading import read_period_history
 from ...domain.value_objects.historical_data import (
     HistoricalDataKey,
@@ -46,10 +47,18 @@ class HistoryFetchError(Exception):
     """Raised when the history of a period could not be read from the Recorder.
 
     Kept apart from errors raised while extracting cycles from a history that was
-    read: a failed read (Recorder timeout, database closed, entity not ready yet) may
-    succeed later, so its period must stay unexplored to be retried, whereas the same
-    history would make cycle extraction fail the same way again.
+    read: both leave their period unexplored, to be retried, but a failed read (Recorder
+    timeout, database closed, entity not ready yet) is not retried day by day at once.
     """
+
+
+async def _call(callback: Callable[..., Awaitable[None] | None] | None, *args: Any) -> None:
+    """Call an optional callback, sync or async."""
+    if callback is None:
+        return
+    result = callback(*args)
+    if inspect.isawaitable(result):
+        await result
 
 
 class RecordingExtractionQueue:
@@ -86,6 +95,7 @@ class RecordingExtractionQueue:
         on_period_explored: Callable[[date, date], Awaitable[None] | None] | None = None,
         task_range_days: int = DEFAULT_TASK_RANGE_DAYS,
         extraction_semaphore: asyncio.Semaphore | None = None,
+        device_name: Callable[[], str] | None = None,
     ) -> None:
         """Initialize the extraction queue.
 
@@ -95,14 +105,17 @@ class RecordingExtractionQueue:
             historical_adapters: List of adapters to fetch historical data
             heating_cycle_service: Service used to extract heating cycles from raw data
             on_cycles_extracted: Callback function called after each period's extraction
-                                with the extracted cycles list
+                                with the extracted cycles list. If it raises, the
+                                period is left unexplored
             on_period_explored: Callback called after each period is explored
-                               with (start_date, end_date), regardless of cycle count
+                               with (start_date, end_date), regardless of cycle count.
+                               Not called for days left to retry
             task_range_days: Number of days covered by each extraction task.
                              Increase to reduce task count (less pauses, more data per query).
                              Decrease on low-powered machines. Default: 7.
             extraction_semaphore: Optional global semaphore to limit concurrent extractions
                                 across all devices (OOM prevention).
+            device_name: Gives the name of the device in the logs; its entity ID by default.
         """
         self._device_id = device_id
         self._entity_id = entity_id
@@ -111,6 +124,7 @@ class RecordingExtractionQueue:
         self._on_cycles_extracted = on_cycles_extracted
         self._on_period_explored = on_period_explored
         self._extraction_semaphore = extraction_semaphore
+        self._device_name = device_name or (lambda: entity_id)
 
         if task_range_days < 1:
             raise ValueError(
@@ -126,6 +140,7 @@ class RecordingExtractionQueue:
         self._failed_count = 0
         self._cancel_requested = False
         self._warned_no_hvac_action = False
+        self._unexplored_days: list[date] = []
 
         _LOGGER.debug(
             "Initialized RecordingExtractionQueue for device=%s, entity=%s, task_range_days=%d",
@@ -161,6 +176,7 @@ class RecordingExtractionQueue:
         self._extracted_count = 0
         self._failed_count = 0
         self._cancel_requested = False
+        self._unexplored_days = []
 
         # Clear existing queue
         self._queue.clear()
@@ -238,83 +254,14 @@ class RecordingExtractionQueue:
                     self._extracted_count + self._failed_count + len(self._queue) + 1,
                 )
 
-                try:
-                    # Acquire global extraction semaphore if available.
-                    # This limits concurrent extractions across ALL devices to
-                    # prevent OOM kills when 8+ devices extract simultaneously.
-                    if self._extraction_semaphore is not None:
-                        _LOGGER.debug(
-                            "Waiting for extraction semaphore (device=%s)", self._device_id
-                        )
-                        await self._extraction_semaphore.acquire()
-
-                    try:
-                        # Extract data for this period
-                        cycles = await self._extract_period(task.start_date, task.end_date)
-                    finally:
-                        if self._extraction_semaphore is not None:
-                            self._extraction_semaphore.release()
-
+                if await self._process_period(task.start_date, task.end_date):
                     self._extracted_count += 1
-                    _LOGGER.info(
-                        "Extraction completed for period=%s to %s: %d cycles extracted",
-                        task.start_date,
-                        task.end_date,
-                        len(cycles),
-                    )
-
-                    # Callback to progressively feed cache (sync or async)
-                    if self._on_cycles_extracted and cycles:
-                        result = self._on_cycles_extracted(cycles)
-                        if inspect.isawaitable(result):
-                            await result
-
-                    # Callback to track period as explored (even if empty)
-                    if self._on_period_explored:
-                        result = self._on_period_explored(task.start_date, task.end_date)
-                        if inspect.isawaitable(result):
-                            await result
-
-                except HistoryFetchError as exc:
+                else:
                     self._failed_count += 1
-                    _LOGGER.warning(
-                        "History unavailable for period=%s to %s, left unexplored to "
-                        "retry later: %s",
-                        task.start_date,
-                        task.end_date,
-                        exc,
-                    )
-                    continue
-
-                except Exception as exc:
-                    self._failed_count += 1
-                    _LOGGER.warning(
-                        "Extraction failed for period=%s to %s: %s",
-                        task.start_date,
-                        task.end_date,
-                        exc,
-                    )
-
-                    # The history was read, but cycle extraction rejected it - typically
-                    # an empty history because the Recorder purged the period. The same
-                    # data would fail the same way on every retry, so the period is
-                    # marked explored to stop the backfill from querying it forever.
-                    if self._on_period_explored:
-                        try:
-                            result = self._on_period_explored(task.start_date, task.end_date)
-                            if inspect.isawaitable(result):
-                                await result
-                        except Exception as cb_exc:
-                            _LOGGER.warning(
-                                "on_period_explored callback failed after extraction error: %s",
-                                cb_exc,
-                            )
-
-                    # Continue with next task despite failure
-                    continue
 
                 # Pause between tasks to let the Recorder breathe
-                await asyncio.sleep(QUEUE_YIELD_SECONDS)
+                if self._queue:
+                    await asyncio.sleep(QUEUE_YIELD_SECONDS)
 
             if self._cancel_requested:
                 _LOGGER.info("Extraction queue cancelled by user")
@@ -328,6 +275,129 @@ class RecordingExtractionQueue:
         finally:
             self._is_running = False
             _LOGGER.debug("Exiting RecordingExtractionQueue.run_queue")
+
+    @property
+    def unexplored_days(self) -> tuple[date, ...]:
+        """Days of the last run left unexplored by an error, to be read again later."""
+        return tuple(self._unexplored_days)
+
+    async def _process_period(self, start_date: date, end_date: date) -> bool:
+        """Extract a period, hand over its cycles, then mark it explored.
+
+        A period is marked explored only once its cycles are stored, or once its history
+        proved to hold none: an explored day is never extracted again, so marking it after
+        any other error would lose its cycles for good (#352).
+
+        Args:
+            start_date: First day (inclusive) of the period
+            end_date: Last day (inclusive) of the period
+
+        Returns:
+            True if the whole period was extracted and its cycles stored
+        """
+        try:
+            cycles = await self._extract_period_in_turn(start_date, end_date)
+        except HistoryFetchError as exc:
+            # Not split into days: a struggling Recorder would only get more queries.
+            self._leave_unexplored(start_date, end_date, "its history could not be read", exc)
+            return False
+        except MissingHistoryError as exc:
+            _LOGGER.warning(
+                "[%s] No usable history from %s to %s, explored without heating cycles: %s",
+                self._device_name(),
+                start_date,
+                end_date,
+                exc,
+            )
+            await self._mark_explored(start_date, end_date)
+            return False
+        except Exception as exc:
+            if start_date < end_date:
+                return await self._process_day_by_day(start_date, end_date, exc)
+            self._leave_unexplored(start_date, end_date, "cycle extraction failed", exc)
+            return False
+
+        _LOGGER.info(
+            "Extraction completed for period=%s to %s: %d cycles extracted",
+            start_date,
+            end_date,
+            len(cycles),
+        )
+        try:
+            if cycles:
+                await _call(self._on_cycles_extracted, cycles)
+        except Exception as exc:
+            self._leave_unexplored(start_date, end_date, "its cycles could not be stored", exc)
+            return False
+        return await self._mark_explored(start_date, end_date)
+
+    async def _process_day_by_day(self, start_date: date, end_date: date, error: Exception) -> bool:
+        """Extract the days of a failed period one by one.
+
+        One day that cannot be processed must not cost its neighbours their cycles (#352).
+
+        Args:
+            start_date: First day (inclusive) of the period
+            end_date: Last day (inclusive) of the period
+            error: What made the whole period fail, for the log
+
+        Returns:
+            True if every day was extracted
+        """
+        _LOGGER.warning(
+            "[%s] Extraction failed from %s to %s, retrying day by day: %s",
+            self._device_name(),
+            start_date,
+            end_date,
+            error,
+        )
+        complete = True
+        for offset in range((end_date - start_date).days + 1):
+            if offset:
+                await asyncio.sleep(QUEUE_YIELD_SECONDS)
+            if self._cancel_requested:
+                return False
+            day = start_date + timedelta(days=offset)
+            complete = await self._process_period(day, day) and complete
+        return complete
+
+    def _leave_unexplored(
+        self, start_date: date, end_date: date, reason: str, error: Exception
+    ) -> None:
+        """Log and record the days of a period that a later refresh will read again."""
+        _LOGGER.warning(
+            "[%s] %s to %s left unexplored to retry later, %s: %s",
+            self._device_name(),
+            start_date,
+            end_date,
+            reason,
+            error,
+        )
+        self._unexplored_days.extend(
+            start_date + timedelta(days=offset)
+            for offset in range((end_date - start_date).days + 1)
+        )
+
+    async def _mark_explored(self, start_date: date, end_date: date) -> bool:
+        """Report a period as explored; False if that could not be recorded."""
+        try:
+            await _call(self._on_period_explored, start_date, end_date)
+        except Exception as exc:
+            self._leave_unexplored(start_date, end_date, "it could not be marked explored", exc)
+            return False
+        return True
+
+    async def _extract_period_in_turn(self, start_date: date, end_date: date) -> list[HeatingCycle]:
+        """Extract a period under the semaphore shared by all devices, if any.
+
+        It limits concurrent extractions across ALL devices, to prevent OOM kills when
+        8+ devices extract simultaneously.
+        """
+        if self._extraction_semaphore is None:
+            return await self._extract_period(start_date, end_date)
+        _LOGGER.debug("Waiting for extraction semaphore (device=%s)", self._device_id)
+        async with self._extraction_semaphore:
+            return await self._extract_period(start_date, end_date)
 
     async def cancel_queue(self) -> None:
         """Cancel ongoing extraction.
@@ -361,8 +431,9 @@ class RecordingExtractionQueue:
 
         Raises:
             HistoryFetchError: If the history of the period could not be read
+            MissingHistoryError: If that history lacks the data cycles are detected from
             Exception: If cycle extraction fails on the history that was read
-                (both are handled by run_queue())
+                (all are handled by _process_period())
         """
         _LOGGER.debug(
             "Extracting data from Recorder for period=%s to %s, device=%s, entity=%s",

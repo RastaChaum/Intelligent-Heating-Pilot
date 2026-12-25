@@ -115,6 +115,18 @@ class IHeatingCycleStorage(ABC):
         pass
 
     @abstractmethod
+    async def forget_explored_dates(self, device_id: str, dates: set[date]) -> None:
+        """Mark days as not explored, so they are extracted again.
+
+        Their stored cycles are kept: the Recorder may have purged these days since.
+
+        Args:
+            device_id: The device identifier
+            dates: Days to extract again; those not explored are ignored
+        """
+        pass
+
+    @abstractmethod
     async def get_oldest_explored_date(self, device_id: str) -> date | None:
         """Return the oldest date in explored_dates for this device.
 
