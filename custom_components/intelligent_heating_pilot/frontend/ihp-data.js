@@ -279,6 +279,22 @@ export function detectionRange(period, now) {
 }
 
 /**
+ * Days of the period shown that IHP can read again (#352): finished days only, within the
+ * retention. `timeZone` is the one of Home Assistant, whose days IHP counts. Null when the
+ * period has none.
+ */
+export function rereadRange({ period, now, retentionDays, timeZone = undefined }) {
+  const today = dayKey(now, timeZone);
+  const oldest = addDays(today, -retentionDays);
+  const yesterday = addDays(today, -1);
+  const first = dayKey(period.start, timeZone);
+  const last = dayKey(period.end - 1, timeZone);
+  const start = first > oldest ? first : oldest;
+  const end = last < yesterday ? last : yesterday;
+  return start <= end ? { start, end } : null;
+}
+
+/**
  * Rows comparing what each detection mode finds on the period (#351): the mode IHP learns
  * from is flagged, the cycles learning would not use are counted, and the arrivals of the
  * preheats driven while learning from each mode are attached (null when none was measured).

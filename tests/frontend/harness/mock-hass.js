@@ -277,6 +277,13 @@ export function createMockHass({ language = "en", admin = true } = {}) {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
     "intelligent_heating_pilot/cycles": () => ({ retention_days: 30, cycles: model.cycles, summary: summary() }),
     "intelligent_heating_pilot/slopes": () => model.slopes,
+    "intelligent_heating_pilot/cycles/reextract": (msg) => ({
+      start_date: msg.start_date,
+      end_date: msg.end_date,
+      found: 3,
+      added: 2,
+      failed_days: [],
+    }),
     "intelligent_heating_pilot/cycles/detect": (msg) => {
       const from = Date.parse(msg.start_time);
       const to = Date.parse(msg.end_time);

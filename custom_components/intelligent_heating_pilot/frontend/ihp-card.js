@@ -15,6 +15,7 @@ import {
   getPreheats,
   getSlopes,
   listInstances,
+  reextractCycles,
   resetLearning,
   setCyclesExcluded,
   setLearningMode,
@@ -56,6 +57,7 @@ import {
   newestFirst,
   outdatedSummary,
   parseHistory,
+  rereadRange,
   shiftAnchor,
   timelineReadout,
   timelineWindow,
@@ -65,6 +67,7 @@ import {
 import {
   addDays,
   dayKey,
+  dayStart,
   esc,
   fmtDate,
   fmtDateTime,
@@ -127,6 +130,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._filter = "all";
     this._shown = PAGE_SIZE;
     this._busy = false;
+    this._rereading = false;
     this._watched = new Map();
     this._daysOverride = null;
     this._anchor = null;
@@ -236,6 +240,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       preheats: [],
       history: null,
       detection: null,
+      reread: null,
     };
   }
 
@@ -476,6 +481,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       exclude: () => this._toggleCycles([target.dataset.id], true),
       include: () => this._toggleCycles([target.dataset.id], false),
       "exclude-outdated": () => this._excludeOutdated(),
+      reread: () => this._reread(target.dataset.start, target.dataset.end),
       "include-outdated": () => this._includeOutdated(),
       reset: () => this._askReset(),
       "learn-mode": () => this._askLearningMode(target.dataset.mode),
@@ -605,6 +611,29 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ({ excluded }) =>
         excluded ? t("toast.excluded", { count: excluded }) : t("toast.nothing"),
     );
+  }
+
+  /** Read days again from the recorder, and keep what it found under the period (#352). */
+  async _reread(start, end) {
+    if (this._busy) return;
+    const t = this._t;
+    const data = this._data;
+    const key = this._periodKey();
+    this._rereading = true;
+    data.reread = null;
+    try {
+      await this._runAction(
+        async () => {
+          const report = await reextractCycles(this._hass, this._instance.entry_id, start, end);
+          data.reread = { key, report };
+          return report;
+        },
+        ({ found, added }) => t("reread.result", { found, added }),
+      );
+    } finally {
+      this._rereading = false;
+      this._render();
+    }
   }
 
   _includeOutdated() {
@@ -1088,7 +1117,8 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const comparison = live ? this._renderComparison(data) : "";
     if (!data.cycles.length) {
       const empty = live ? t("detect.empty", { period: this._periodLabel(this._period()) }) : t("cycles.empty");
-      return `<section id="cycles">${header}${comparison}<p class="muted">${esc(empty)}</p></section>`;
+      const reread = live ? "" : this._renderReread();
+      return `<section id="cycles">${header}${comparison}<p class="muted">${esc(empty)}</p>${reread}</section>`;
     }
     const scope = live && this._cycleScope.kind === "all" ? { kind: "period" } : this._cycleScope;
     const scoped = cyclesInScope(data.cycles, scope, this._period());
@@ -1117,6 +1147,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     return `<section id="cycles">${header}${comparison}${banner}
       ${this._renderScope(scope, cycles.length, live)}
       <div class="segmented" style="margin-bottom:8px">${filters}</div>${list}${more}
+      ${live || scope.kind !== "period" ? "" : this._renderReread()}
       <p class="muted small">${esc(footnote)}</p></section>`;
   }
 
@@ -1197,6 +1228,43 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       .map(([kind, label]) => `<button class="link" data-action="scope" data-scope="${kind}">${esc(t(label))}</button>`)
       .join("");
     return `<div class="scope${scope.kind === "hour" ? " hour" : ""}"><span>${esc(text)}</span>${buttons}</div>`;
+  }
+
+  /** Days as dates of Home Assistant: one, or the first and the last. */
+  _daysLabel(start, end) {
+    const zone = this._hass?.config?.time_zone;
+    const label = (day) => fmtDate(dayStart(day, zone), this._lang, zone);
+    return start === end ? label(start) : `${label(start)} → ${label(end)}`;
+  }
+
+  /**
+   * Read the days of the period again (#352), for administrators: it brings back cycles a
+   * failed extraction lost. Then what the last reading of this period found.
+   */
+  _renderReread() {
+    if (!this._isAdmin || !this._config.show_timeline) return "";
+    const range = rereadRange({
+      period: this._period(),
+      now: Date.now(),
+      retentionDays: this._data.cycles?.retention_days || 30,
+      timeZone: this._hass?.config?.time_zone,
+    });
+    if (!range) return "";
+    const t = this._t;
+    const label = t(this._rereading ? "reread.busy" : "reread.button");
+    const disabled = this._busy ? " disabled" : "";
+    return `<div class="reread"><button class="action" data-action="reread" data-start="${range.start}" data-end="${range.end}" title="${esc(t("reread.title"))}"${disabled}>${esc(label)}</button>
+      <span class="muted small">${esc(this._daysLabel(range.start, range.end))}</span>${this._renderRereadReport()}</div>`;
+  }
+
+  _renderRereadReport() {
+    const reread = this._data.reread;
+    if (reread?.key !== this._periodKey()) return "";
+    const t = this._t;
+    const { found, added, failed_days: failed } = reread.report;
+    const days = failed.map((day) => this._daysLabel(day, day)).join(", ");
+    const failure = failed.length ? `<div class="failed">${esc(t("reread.failed", { days }))}</div>` : "";
+    return `<div class="report small">${esc(t("reread.result", { found, added }))}${failure}</div>`;
   }
 
   _missingText(fields) {
