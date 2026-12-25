@@ -200,6 +200,11 @@ const EN = {
   "toast.nothing": "Nothing changed",
   "toast.reset": "Learning reset: IHP learns again from the history",
   "toast.failed": "Failed: {error}",
+  "reread.button": "Read these days again",
+  "reread.busy": "Reading…",
+  "reread.title": "Read these days again from the recorder and add the missing cycles. Stored cycles are kept.",
+  "reread.result": "Cycles found: {found}, added: {added}",
+  "reread.failed": "Not read, IHP will retry: {days}",
 
   "editor.instance": "IHP device",
   "editor.days": "Timeline period",
@@ -408,6 +413,11 @@ const FR = {
   "toast.nothing": "Rien n'a changé",
   "toast.reset": "Apprentissage réinitialisé : IHP réapprend depuis l'historique",
   "toast.failed": "Échec : {error}",
+  "reread.button": "Relire ces jours",
+  "reread.busy": "Relecture…",
+  "reread.title": "Relit ces jours dans le recorder et ajoute les cycles manquants. Les cycles enregistrés sont conservés.",
+  "reread.result": "Cycles trouvés : {found}, ajoutés : {added}",
+  "reread.failed": "Jours non relus, IHP réessaiera : {days}",
 
   "editor.instance": "Appareil IHP",
   "editor.days": "Période de la chronologie",

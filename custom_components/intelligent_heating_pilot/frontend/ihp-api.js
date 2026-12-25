@@ -26,6 +26,18 @@ export const excludeOutdatedCycles = (hass, entryId) =>
   hass.callWS({ type: `${PREFIX}/cycles/exclude_outdated`, entry_id: entryId });
 
 /**
+ * Read finished days again from the recorder and store the cycles that were missing (#352;
+ * administrators). Days are "YYYY-MM-DD", both included.
+ */
+export const reextractCycles = (hass, entryId, startDate, endDate) =>
+  hass.callWS({
+    type: `${PREFIX}/cycles/reextract`,
+    entry_id: entryId,
+    start_date: startDate,
+    end_date: endDate,
+  });
+
+/**
  * Cycles one detection mode finds on a period, read live from the recorder, and what every
  * mode finds there (#351). Nothing is stored and learning is not changed.
  */

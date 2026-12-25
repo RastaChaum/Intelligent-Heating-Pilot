@@ -33,6 +33,9 @@ section > h2 .grow { flex: 1; }
 .tile .value { font-size: 1.15em; font-weight: 500; margin-top: 2px; overflow-wrap: anywhere; }
 .tile .sub { font-size: 0.8em; color: var(--ihp-muted); margin-top: 2px; }
 .notice { margin-top: 8px; font-size: 0.9em; }
+.reread { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.reread .report { flex-basis: 100%; }
+.reread .failed { color: var(--error-color); }
 button.tile { font: inherit; color: inherit; text-align: left; border: 0; cursor: pointer;
   position: relative; width: 100%; }
 button.tile:hover { background: color-mix(in srgb, var(--primary-color) 10%, var(--ihp-surface)); }

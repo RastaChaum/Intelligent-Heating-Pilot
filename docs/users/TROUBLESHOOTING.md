@@ -586,7 +586,7 @@ Before 0.8.1, after a device was reloaded (**Apply** in its options, or a change
 Up to 0.9.0, an error while IHP read a day could lose the cycles of that day, and of the other days read with it, for good. IHP now retries these days by itself, but it cannot know which days were lost before the update.
 
 - **How to check:** the room heated on a given day, but the cycle list of the card shows no cycle for several days in a row.
-- **Solution:** while the recorder still has these days (10 days by default), read them again with the `cycles/reextract` command of the [WebSocket API](CARD.md#for-custom-dashboards-the-websocket-api), or call `intelligent_heating_pilot.reset_learning`. The reset also forgets the cycles older than the recorder's history.
+- **Solution:** while the recorder still has these days (10 days by default), show them in the card and choose [**Read these days again**](CARD.md#reading-days-again) (administrators), or call `intelligent_heating_pilot.reset_learning`. The reset also forgets the cycles older than the recorder's history.
 
 ---
 
