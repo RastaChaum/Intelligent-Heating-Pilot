@@ -14,7 +14,7 @@ import {
   getCycles,
   getPreheats,
   getSlopes,
-  learnAnyway,
+  includeCycles,
   listInstances,
   relearn,
   setCyclesExcluded,
@@ -224,6 +224,11 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     clearInterval(this._timer);
     clearTimeout(this._reloadTimer);
     window.removeEventListener("resize", this._onWindowResize);
+    // Home Assistant keeps the card when the user leaves the page. A dialog left open would
+    // stay open but no longer modal, and showModal() would refuse to open it again.
+    for (const dialog of [this._details, this._confirm, this._zoomDialog]) {
+      if (dialog.open) dialog.close();
+    }
   }
 
   // ---------------------------------------------------------------- data
@@ -476,8 +481,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       source: () => this._setSource(target.dataset.source),
       "close-dialog": () => target.closest("dialog").close(),
       exclude: () => this._toggleCycles([target.dataset.id], true),
-      "learn-anyway": () => this._learnAnyway(target.dataset.id),
-      include: () => this._toggleCycles([target.dataset.id], false),
+      include: () => this._includeCycle(target.dataset.id),
       "exclude-outdated": () => this._excludeOutdated(),
       "include-outdated": () => this._includeOutdated(),
       relearn: () => this._askRelearn(),
@@ -601,11 +605,11 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     );
   }
 
-  /** Learn from a cycle left out for warming abnormally fast (#310). */
-  _learnAnyway(id) {
+  /** Learn from a cycle that is left out, whoever left it out (#310). */
+  _includeCycle(id) {
     const t = this._t;
     return this._runAction(
-      () => learnAnyway(this._hass, this._instance.entry_id, [id]),
+      () => includeCycles(this._hass, this._instance.entry_id, [id]),
       ({ changed }) => (changed ? t("toast.included", { count: changed }) : t("toast.nothing")),
     );
   }
@@ -1361,16 +1365,21 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const notes = [t(`details.explain.${cycle.learning.reason}`, { hour: fmtHour(cycle.contextual_hour, lang) })];
     if (outdated) notes.push(t("details.outdated", { fields: this._missingText(cycle.missing_information) }));
     if (cycle.exclusion_reason === "outdated_format") notes.push(t("details.excluded_outdated"));
-    if (cycle.warming_kept && !cycle.excluded) notes.push(t("details.warming_kept"));
+    const { used, can_be_included: canInclude } = cycle.learning;
+    if (used && cycle.kept_despite && cycle.kept_despite !== "used") {
+      notes.push(t("details.kept", { reason: t(`reason.${cycle.kept_despite}`) }));
+    }
     const live = this._dialog.source && this._dialog.source !== "stored";
     if (live) notes.push(t("details.detected_live", { mode: t(`mode.${this._dialog.source}`) }));
+    else if (!used && !canInclude) notes.push(t("details.no_slope"));
+    // One button at most: exclude a cycle that is learned from, include one that is not
+    const [action, style] = used ? ["exclude", "danger"] : ["include", "primary"];
+    const disabled = this._busy || (!used && !canInclude);
     const toggle = live
       ? ""
       : !this._isAdmin
       ? `<span class="muted small">${esc(t("msg.admin_only"))}</span>`
-      : cycle.excluded
-        ? `<button class="action" data-action="include" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.include"))}</button>`
-        : `${cycle.learning.can_be_kept ? `<button class="action primary" data-action="learn-anyway" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.learn_anyway"))}</button>` : ""}<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
+      : `<button class="action ${style}" data-action="${action}" data-id="${esc(cycle.id)}"${disabled ? " disabled" : ""}>${esc(t(`action.${action}`))}</button>`;
     this._details.innerHTML = `<div class="content">
         <h3>${esc(t("details.title", { date: fmtDateTime(cycle.start_time, lang, tz) }))}</h3>
         ${this._chartBox("curve", curve)}

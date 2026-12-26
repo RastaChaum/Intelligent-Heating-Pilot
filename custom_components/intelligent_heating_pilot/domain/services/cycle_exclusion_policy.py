@@ -78,7 +78,7 @@ def apply_exclusions(
 
     Returns:
         The same cycles, in the same order, with ``excluded`` set where an exclusion
-        applies and ``warming_kept`` where the user keeps the cycle, cleared elsewhere.
+        applies and ``kept`` where the user keeps the cycle, cleared elsewhere.
     """
     index = index_exclusions(exclusions)
     marked: list[HeatingCycle] = []
@@ -86,7 +86,7 @@ def apply_exclusions(
         exclusion = index.get(exclusion_key(cycle.start_time))
         excluded = exclusion is not None and exclusion_applies(exclusion, cycle)
         kept = exclusion is not None and exclusion.reason is CycleExclusionReason.KEPT
-        if (cycle.excluded, cycle.warming_kept) != (excluded, kept):
-            cycle = replace(cycle, excluded=excluded, warming_kept=kept)
+        if (cycle.excluded, cycle.kept) != (excluded, kept):
+            cycle = replace(cycle, excluded=excluded, kept=kept)
         marked.append(cycle)
     return marked

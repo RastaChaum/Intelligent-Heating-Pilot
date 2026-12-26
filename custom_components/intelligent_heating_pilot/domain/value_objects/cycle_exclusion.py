@@ -14,9 +14,9 @@ class CycleExclusionReason(Enum):
     in an older format is learned from again once it is stored in the current format, while
     a cycle the user found disturbed stays excluded however often it is re-extracted.
 
-    ``KEPT`` is the opposite decision: the user learns from a cycle IHP would leave out for
-    warming abnormally fast (#310). It is stored with the exclusions so that a cycle has one
-    decision at most: excluding a kept cycle replaces it, and the other way round.
+    ``KEPT`` is the opposite decision: the user learns from a cycle IHP would leave out
+    (#310). It is stored with the exclusions so that a cycle has one decision at most:
+    excluding a kept cycle replaces it, and the other way round.
     """
 
     USER = "user"
