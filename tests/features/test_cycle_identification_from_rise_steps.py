@@ -434,3 +434,47 @@ def then_mode_restored(rise_context: dict[str, Any]) -> None:
 
     restarted = ChooseLearningModeUseCase(DEVICE_ID, _detector(), rise_context["mode_store"], noop)
     assert asyncio.run(restarted.restore()) is CycleDetectionMode.RISE_FIT
+
+
+# ---------------------------------------------------------------------------
+# Heat from another source (#310)
+# ---------------------------------------------------------------------------
+
+
+@given(
+    "a bathroom preheated on 9 mornings at 0.6 °C per hour, with a shower during the last one"
+)
+def given_bathroom_mornings(rise_context: dict[str, Any]) -> None:
+    builder = ClimateHistoryBuilder(DAY)
+    for morning in range(9):
+        start = morning * 24 * 60 + 300
+        builder.state(start - 60).target(start - 60, 17.0).indoor(start - 60, 18.0)
+        builder.state(start, action="heating").target(start, 20.0)
+        last = start + (100 if morning == 8 else 220)
+        for minute in range(start + 30, last, 10):
+            builder.indoor(minute, round(18.0 + (minute - start - 20) * 0.01, 1))
+        if morning == 8:
+            builder.indoor(last + 2, 19.4).indoor(last + 6, 20.1).indoor(last + 20, 20.1)
+        builder.state(start + 240).target(start + 240, 17.0).indoor(start + 300, 18.0)
+    rise_context["history"] = builder
+
+
+@when("IHP detects its cycles from the rise fit")
+def when_detect_with_the_card(rise_context: dict[str, Any]) -> None:
+    history = rise_context["history"].build()
+    cycles = asyncio.run(
+        _detector()
+        .detectors[CycleDetectionMode.RISE_FIT]
+        .extract_heating_cycles(DEVICE_ID, history, DAY, DAY + timedelta(days=9))
+    )
+    rise_context["verdicts"] = [learning_verdict(c) for c in mark_abnormal_warming(cycles)]
+
+
+@then("the last cycle is left out because it warmed abnormally fast")
+def then_last_abnormal(rise_context: dict[str, Any]) -> None:
+    assert rise_context["verdicts"][-1] is CycleLearningVerdict.ABNORMAL_WARMING
+
+
+@then("the 8 other cycles are learned from")
+def then_others_used(rise_context: dict[str, Any]) -> None:
+    assert rise_context["verdicts"][:-1] == [CycleLearningVerdict.USED] * 8
