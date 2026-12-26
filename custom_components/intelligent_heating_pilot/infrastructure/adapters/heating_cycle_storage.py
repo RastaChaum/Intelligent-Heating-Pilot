@@ -33,28 +33,27 @@ DEFAULT_RETENTION_DAYS = 30
 
 # Minor version 2 (#367): days explored before the HVAC mode of a standard climate was
 # read from its state found no cycle on such a climate, and are explored again once.
-HEATING_CYCLE_STORAGE_MINOR_VERSION = 2
+# Minor version 3 (#332): days explored before the cooling of the room was learned are read
+# again once, as far back as the recorder still holds them.
+HEATING_CYCLE_STORAGE_MINOR_VERSION = 3
 
 
-def forget_explored_days_without_cycles(data: dict[str, Any]) -> dict[str, Any]:
-    """Forget the explored days of every device that has no stored cycle.
+def forget_explored_days(data: dict[str, Any]) -> dict[str, Any]:
+    """Forget the explored days of every device, keeping its cycles.
 
-    Before #367 a standard climate, which keeps its HVAC mode in its state, was read as
-    off: its history was explored and no cycle found. Forgetting those days has the next
-    extractions read them again, as after a learning reset. A device with no cycle has
-    nothing learned to lose; a device with cycles was read correctly and is left alone.
+    An explored day is never read again, so the nights already in the recorder would never
+    teach how the room cools (#332). Each stored cycle stays until its own history is read
+    again (#352).
 
     Args:
         data: The stored data, per device id
 
     Returns:
-        The data with an empty explored days list for each device without cycles
+        The data with an empty explored days list for each device
     """
     return {
         device_id: (
-            {**device_data, "explored_dates": []}
-            if isinstance(device_data, dict) and not device_data.get("cycles")
-            else device_data
+            {**device_data, "explored_dates": []} if isinstance(device_data, dict) else device_data
         )
         for device_id, device_data in data.items()
     }
@@ -91,8 +90,8 @@ class HeatingCycleStore(Store[dict[str, Any]]):
             The data in the current version
         """
         if old_minor_version < HEATING_CYCLE_STORAGE_MINOR_VERSION:
-            _LOGGER.info("Reading again the history explored with no cycle found (#367)")
-            return forget_explored_days_without_cycles(old_data)
+            _LOGGER.info("Reading again the recorder history to learn how the room cools (#332)")
+            return forget_explored_days(old_data)
         return old_data
 
 

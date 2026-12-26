@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **IHP learns how fast each room cools** (#332) – A new sensor shows how many degrees a room loses in the first hour without heating, whatever your thermostat.
+
 ## [0.10.0] - 2026-12-26
 
 ### Added

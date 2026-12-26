@@ -9,6 +9,7 @@ from __future__ import annotations
 from .climate_commander import HAClimateCommander
 from .climate_data_reader import HAClimateDataReader
 from .context_reader import HAContextReader
+from .cooling_segment_storage import HACoolingSegmentStorage
 from .environment_reader import HAEnvironmentReader
 from .hacs_run_action_actuator import HacsRunActionActuator
 from .heating_cycle_storage import HAHeatingCycleStorage
@@ -21,8 +22,10 @@ from .sensor_data_reader import HASensorDataReader
 from .sun_reader import HASunReader
 from .timer_scheduler import HATimerScheduler
 from .weather_data_reader import HAWeatherDataReader
+from .window_history_reader import find_window_sensor
 
 __all__ = [
+    "HACoolingSegmentStorage",
     "HAClimateCommander",
     "HAClimateDataReader",
     "HAEnvironmentReader",
@@ -38,4 +41,5 @@ __all__ = [
     "HASensorDataReader",
     "HASunReader",
     "HAWeatherDataReader",
+    "find_window_sensor",
 ]

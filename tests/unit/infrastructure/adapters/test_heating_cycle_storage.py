@@ -18,7 +18,7 @@ try:
         HEATING_CYCLE_STORAGE_MINOR_VERSION,
         HAHeatingCycleStorage,
         HeatingCycleStore,
-        forget_explored_days_without_cycles,
+        forget_explored_days,
     )
 
     HEATING_CYCLE_STORAGE_AVAILABLE = True
@@ -837,7 +837,7 @@ async def test_a_threshold_cycle_stores_no_fit(
 
 
 class TestExploredDaysMigration:
-    """History explored before #367 found no cycle on a standard climate: read it again once."""
+    """History explored before the cooling was learned (#332) is read again once."""
 
     @staticmethod
     def _store(hass: Mock) -> HeatingCycleStore:
@@ -855,30 +855,27 @@ class TestExploredDaysMigration:
             "explored_dates": explored,
         }
 
-    def test_forgets_the_explored_days_of_a_device_without_cycles(self) -> None:
-        """Those days are extracted again, now that the mode is read from the state."""
-        data = {"entry_a": self._stored_device([], ["2026-12-16", "2026-12-17"])}
+    def test_forgets_the_explored_days_and_keeps_the_cycles(self) -> None:
+        """The nights in the recorder are read again; no learned cycle is lost (#352)."""
+        cycles = [{"start_time": "2026-12-17T05:00:00+00:00"}]
+        data = {"entry_a": self._stored_device(cycles, ["2026-12-16", "2026-12-17"])}
 
-        migrated = forget_explored_days_without_cycles(data)
+        migrated = forget_explored_days(data)
 
         assert migrated["entry_a"]["explored_dates"] == []
+        assert migrated["entry_a"]["cycles"] == cycles
         assert migrated["entry_a"]["last_search_time"] == "2026-12-18T00:00:00+00:00"
 
-    def test_keeps_the_explored_days_of_a_device_with_cycles(self) -> None:
-        """A device that found cycles was read correctly: its history is not read again."""
-        device = self._stored_device([{"start_time": "2026-12-17T05:00:00+00:00"}], ["2026-12-17"])
-
-        migrated = forget_explored_days_without_cycles({"entry_a": device})
-
-        assert migrated["entry_a"] == device
-
+    @pytest.mark.parametrize("old_minor_version", [1, 2])
     @pytest.mark.asyncio
-    async def test_the_store_migrates_data_saved_before_the_fix(self, mock_hass: Mock) -> None:
+    async def test_the_store_migrates_data_saved_by_an_older_version(
+        self, mock_hass: Mock, old_minor_version: int
+    ) -> None:
         """Home Assistant runs the migration once, when it loads data of an older minor version."""
         store = self._store(mock_hass)
         data = {"entry_a": self._stored_device([], ["2026-12-17"])}
 
-        migrated = await store._async_migrate_func(1, 1, data)
+        migrated = await store._async_migrate_func(1, old_minor_version, data)
 
         assert store.minor_version == HEATING_CYCLE_STORAGE_MINOR_VERSION
         assert migrated["entry_a"]["explored_dates"] == []

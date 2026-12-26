@@ -513,7 +513,7 @@ Prediction Confidence is not a sign of learning by itself: it measures how often
 1. **Check the recorder:**
    - The thermostat's history must be recorded (not excluded from the recorder)
    - IHP learns from the current temperature, target temperature, `hvac_mode` and `hvac_action` history
-   - A thermostat that never publishes `hvac_action` (some TRVs) is preheated but cannot be learned from. The log shows one warning, `... does not publish hvac_action ...`. See [Using a climate that is not a Versatile Thermostat](CONFIGURATION.md#using-a-climate-that-is-not-a-versatile-thermostat)
+   - A thermostat that never publishes `hvac_action` (some TRVs) is preheated but its heating cannot be learned; only its cooling is. The log shows one warning, `... does not publish hvac_action ...`. See [Using a climate that is not a Versatile Thermostat](CONFIGURATION.md#using-a-climate-that-is-not-a-versatile-thermostat)
 
 2. **Verify heating cycles:**
    - Cycles disturbed by load shedding or safety mode are not learned

@@ -81,6 +81,7 @@ Settings → Devices & Services → + Add Integration
 
 - ✅ **Smart Pre-heating** - Automatically calculates optimal start time based on learned heating performance
 - ✅ **Dead Time Learning** - Accounts for system lag in temperature response for more accurate predictions
+- ✅ **Cooling Learning** - Learns how many degrees each room loses once its heating stops
 - ✅ **Enable/Disable Switch** - Toggle preheating on/off while maintaining learning data
 - ✅ **Configurable Revert Threshold** - Active preheating is only canceled when anticipated start is pushed later by a configurable time delta
 - ✅ **Cycle Detection** - Learns from real heating cycles, not thermostat slopes

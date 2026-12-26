@@ -83,6 +83,7 @@ Paramètres → Appareils et services → + Ajouter une intégration
 
 - ✅ **Préchauffage intelligent** - Calcule automatiquement l'heure de démarrage optimale à partir des performances de chauffe apprises
 - ✅ **Apprentissage du temps mort** - Tient compte du délai avant que la température ne réagisse, pour des prédictions plus précises
+- ✅ **Apprentissage du refroidissement** - Apprend combien de degrés chaque pièce perd une fois le chauffage arrêté
 - ✅ **Interrupteur d'activation** - Active ou désactive le préchauffage en conservant les données apprises
 - ✅ **Seuil d'annulation configurable** - Un préchauffage en cours n'est annulé que si le démarrage anticipé recule au-delà d'un délai configurable
 - ✅ **Détection des cycles** - Apprend à partir des vrais cycles de chauffe, pas des pentes du thermostat

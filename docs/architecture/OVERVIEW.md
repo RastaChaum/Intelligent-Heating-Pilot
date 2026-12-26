@@ -95,6 +95,21 @@ earliness); the age-weighted mean score is scaled below five preheats. `IPreheat
 observation and the outcomes across restarts; the confidence travels in the existing
 anticipation event, and the WebSocket `preheats` command returns the outcomes.
 
+## Room Cooling
+
+IHP learns how a room cools once its heater stopped (#332), from the history already read for the
+heating cycles:
+
+- `CoolingSegmentDetector` finds the periods without heating, in the dark, from what any climate
+  records; `HAWindowHistoryReader` adds the window sensor of a Versatile Thermostat, when it exists;
+- `ThermalModelService` fits two coefficients on them, a rate and a shape, and answers
+  `predict_temperature` and `time_to_cool`, up to the longest duration learned;
+- `LearnCoolingUseCase` keeps the segments and announces changes with the
+  `intelligent_heating_pilot_cooling_updated` event, which the sensor listens to.
+
+Nothing in the preheating uses the model yet. `scripts/replay_cooling.py` measures its accuracy on
+an exported history, for Versatile Thermostats and as a standard climate would see it.
+
 ## Card and Read Model
 
 The Lovelace card (#329) reads what a device learned through a WebSocket API and changes only

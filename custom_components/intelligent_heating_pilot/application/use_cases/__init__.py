@@ -17,6 +17,7 @@ from .compare_cycle_detection_use_case import (
     DetectionSummary,
 )
 from .control_preheating_use_case import ControlPreheatingUseCase
+from .learn_cooling_use_case import LearnCoolingUseCase
 from .learning_insights_use_case import (
     CycleInsight,
     CyclesInsight,
@@ -39,6 +40,7 @@ __all__ = [
     "CycleInsight",
     "CyclesInsight",
     "HourSlopeInsight",
+    "LearnCoolingUseCase",
     "LearningInsightsUseCase",
     "ManageCycleExclusionsUseCase",
     "SlopesInsight",

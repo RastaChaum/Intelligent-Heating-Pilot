@@ -263,6 +263,7 @@ cases (#352):
 | `HistoryFetchError`: the Recorder could not be read | No, retried by the daily refresh |
 | Any other extraction error | The days of the period are tried one by one; those that fail are not explored |
 | Cycles that could not be stored (step 1 above) | No, retried by the daily refresh |
+| Cooling segments that could not be learned (5.5) | No, retried by the daily refresh; the cycles are stored |
 
 A failure of steps 3–7 does not matter here: the cycles are stored, and the next learning uses
 them. Today is never marked explored, although the daily refresh reads it.
@@ -277,13 +278,23 @@ retention at once. `RelearnScope` says what is forgotten:
 | --- | --- | --- |
 | `HISTORY` | the card | `explored_dates` only |
 | `CYCLES` | a change of learning mode | cycles, slopes, dead time, `explored_dates` |
-| `EVERYTHING` | the card with *Also forget the rest*, `reset_learning` | the same, and the measured arrivals |
+| `EVERYTHING` | the card with *Also forget the rest*, `reset_learning` | the same, the measured arrivals and the cooling segments |
 
 Every extraction (startup, daily refresh, backfill, relearning) stores its cycles the same way,
 through `reconcile_cycles()`: a stored cycle is replaced only if its whole history was read again.
 It is kept if the recorder purged part of it, or if it runs over the edge of the period read. The
 Recorder keeps no heating state beyond its own retention, so a removed cycle could not be rebuilt.
 A period where no cycle is found removes none.
+
+### 5.5 Cooling Segments
+
+The queue hands the history of each period to `LearnCoolingUseCase.learn_from_history()` before the
+cycles are extracted, so it is learned from even without any cycle or heating state (#332). The
+segments are stored apart (`ICoolingSegmentStore`) and pruned with the same retention. Of two
+segments that start together, the longest is kept: a period read alone cuts the night at its edge.
+The model is fitted again from the stored segments at startup and after each change; it is not
+stored. Minor version 3 of the cycle storage forgets `explored_dates` once, so that the nights
+already in the Recorder are read.
 
 ---
 

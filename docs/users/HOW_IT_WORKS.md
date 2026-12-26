@@ -395,6 +395,53 @@ When IHP has no learned cycle (new device with no usable recorder history, or af
 
 ---
 
+## 📉 How the Room Cools
+
+IHP also learns how many degrees each room loses once its heating stops. For now it only shows it: nothing in the preheating uses it yet.
+
+The **Temperature Lost in One Hour** sensor gives the °C lost in the first hour. The value is for the difference between indoor and outdoor temperatures the room usually has at night, so it does not follow the weather of the day.
+
+### Which Periods Are Learned?
+
+A period starts when the thermostat stops heating after sunset. It is followed for 8 hours at most, and ends as soon as:
+
+- the heating starts again, even briefly;
+- a window opens, if the thermostat tells it (see below);
+- the sun rises;
+- something else warms the room (it regains 0.3 °C).
+
+A period shorter than 30 minutes, or with less than 3 °C between the room and the outside, is not used. A thermostat switched off is learned like a lowered setpoint. At least 3 nights are needed.
+
+IHP then finds the curve that fits these nights best. It is nearly a straight line in a room with underfloor heating, and bends in a room that cools fast at first, then slowly.
+
+### With Which Thermostats?
+
+| Thermostat | How IHP knows that it is not heating | Open window |
+|---|---|---|
+| Versatile Thermostat | `hvac_action` | Its own window sensor, when its window detection is on, whatever it does then (off, frost, eco…) |
+| Climate with `hvac_action` | `hvac_action` | Not known |
+| Climate without `hvac_action` | It is off, or its target is at least 1 °C below the room | Not known |
+
+When windows are not known, a few nights with a window open hardly change the result.
+
+Without an outdoor temperature source, the loss is learned in °C whatever the weather, which is less accurate.
+
+### Sensor Attributes
+
+| Attribute | What it says |
+|---|---|
+| `status` | `no_segment` (no usable night yet), `learning`, or `learned` |
+| `segments_count` | Number of nights kept |
+| `temperature_lost` | °C lost after 30 minutes to 8 hours, as far as the room was observed |
+| `usual_gap` | The indoor-outdoor difference these losses are given for |
+| `outdoor_source` | Whether the outdoor temperature is taken into account |
+| `window_source` | The window sensor used, if the thermostat has one |
+| `speed_hours`, `shape` | The two learned coefficients: a larger speed is a slower room; a shape near 1 is a straight line, below 1 a drop that slows down |
+
+Nights are kept as long as the heating cycles (**Data Retention**). `reset_learning` forgets them and reads the recorder history again.
+
+---
+
 ## 🔄 Complete Flow: From Schedule to Heating
 
 Here's the full journey from a scheduled event to IHP triggering heating:
@@ -630,6 +677,7 @@ condition:
 | **Contextual Learned Heating Slope** | Should get a value for the hours of your slots |
 | **Anticipated Start Time** | Should match when heating actually starts |
 | **Dead Time** | Should stabilize around your system's response delay |
+| **Temperature Lost in One Hour** | Should get a value after 3 nights without heating; its `status` attribute says why not |
 
 ### Debug Mode
 

@@ -209,3 +209,24 @@ DEFAULT_NATIVE_SCHEDULE_FALLBACK_PRESET = "comfort"
 # Temperature the user maps to each preset of a climate that does not publish it (#252),
 # stored as {preset name: temperature}
 CONF_PRESET_TEMPERATURES = "preset_temperatures"
+
+# Cooling of a room once its heater stopped (#332).
+# Durations after the stop, in minutes, at which the temperature is sampled: closer together
+# at first, where the drop bends the most. The last one bounds what can be predicted.
+COOLING_SAMPLE_MINUTES = (30, 60, 90, 120, 180, 240, 360, 480)
+# Below this gap between the room and the outside, the drop says little about the room.
+COOLING_MIN_GAP_C = 3.0
+# A thermostat that does not say when it heats is known to have stopped only with its setpoint
+# this far below the room: beyond the hysteresis of usual radiator valves.
+COOLING_MIN_SETPOINT_DROP_C = 1.0
+# Once below its start temperature, a room regaining this much is warmed by something else.
+COOLING_MAX_REGAIN_C = 0.3
+# Fewer nights do not tell what is usual for the room.
+COOLING_MIN_SEGMENTS = 3
+# Shapes the fit may choose: 1 is nearly a straight line, below 1 the room cools fast then slower,
+# above 1 the emitter keeps it warm at first.
+COOLING_MIN_SHAPE = 0.3
+COOLING_MAX_SHAPE = 2.0
+COOLING_SHAPE_STEP = 0.05
+# Duration the sensor shows the loss of; a display choice only.
+COOLING_DISPLAY_MINUTES = 60

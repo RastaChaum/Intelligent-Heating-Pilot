@@ -30,7 +30,7 @@ Versatile Thermostat is the recommended target: IHP detects what it publishes an
 | `current_temperature` | Everything | IHP cannot anticipate |
 | `temperature` (the target) | Everything | IHP cannot anticipate |
 | `hvac_mode` | Cycle detection | Cycles are not detected |
-| `hvac_action` (`heating` / `idle`…) | **Learning** the heating slope | The thermostat is preheated, but IHP learns nothing from it and logs one warning. The default or configured slope is used |
+| `hvac_action` (`heating` / `idle`…) | **Learning** the heating slope | The thermostat is preheated, but IHP learns nothing from it and logs one warning. The default or configured slope is used. Its [cooling](HOW_IT_WORKS.md#-how-the-room-cools) is still learned |
 | `preset_modes` | Slots that set a preset | See below |
 
 **Presets.** Versatile Thermostat publishes the temperature behind each preset; a standard climate only lists its presets. For a slot that uses `climate.set_preset_mode`, or a native schedule block mapped to a preset, IHP needs to know the temperature:
@@ -607,6 +607,7 @@ After configuration, IHP creates these entities on your device:
 | **Global Learned Heating Slope** | How fast your room heats (°C/hour), all hours combined | Every heating cycle |
 | **Contextual Learned Heating Slope** | Slope learned for the hour nearest to the next slot (a 6:45 slot uses 7:00, shown in the `scheduled_hour` attribute); *unknown* until that hour is learned (the global slope is used meanwhile) | Every heating cycle |
 | **Dead Time** | System delay in temperature response (minutes) | Every heating cycle |
+| **Temperature Lost in One Hour** | How many °C the room loses in the first hour after its heating stops, at night; *unknown* until 3 nights are learned, see [How the Room Cools](HOW_IT_WORKS.md#-how-the-room-cools) | Every night without heating |
 | **Prediction Confidence** | How close to their slot the preheats IHP drove reached their target (%), with the median and mean arrival errors as attributes; *unknown* until a preheat is measured, see [Confidence Levels](HOW_IT_WORKS.md#-confidence-levels) | Each measured preheat |
 
 ---

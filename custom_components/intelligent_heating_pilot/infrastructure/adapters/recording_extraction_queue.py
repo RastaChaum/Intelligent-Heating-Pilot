@@ -97,6 +97,8 @@ class RecordingExtractionQueue:
         task_range_days: int = DEFAULT_TASK_RANGE_DAYS,
         extraction_semaphore: asyncio.Semaphore | None = None,
         device_name: Callable[[], str] | None = None,
+        on_history_read: Callable[[HistoricalDataSet, datetime, datetime], Awaitable[None]]
+        | None = None,
     ) -> None:
         """Initialize the extraction queue.
 
@@ -117,6 +119,9 @@ class RecordingExtractionQueue:
             extraction_semaphore: Optional global semaphore to limit concurrent extractions
                                 across all devices (OOM prevention).
             device_name: Gives the name of the device in the logs; its entity ID by default.
+            on_history_read: Called with the history of each period and its bounds, before the
+                cycles are extracted and whether or not there are any. If it raises, the
+                cycles are still stored but the period is left unexplored (#332).
         """
         self._device_id = device_id
         self._entity_id = entity_id
@@ -126,6 +131,8 @@ class RecordingExtractionQueue:
         self._on_period_explored = on_period_explored
         self._extraction_semaphore = extraction_semaphore
         self._device_name = device_name or (lambda: entity_id)
+        self._on_history_read = on_history_read
+        self._history_error: Exception | None = None
 
         if task_range_days < 1:
             raise ValueError(
@@ -309,6 +316,8 @@ class RecordingExtractionQueue:
                 end_date,
                 exc,
             )
+            if self._left_by_history_error(start_date, end_date):
+                return False
             await self._mark_explored(start_date, end_date)
             return False
         except Exception as exc:
@@ -329,7 +338,28 @@ class RecordingExtractionQueue:
         except Exception as exc:
             self._leave_unexplored(start_date, end_date, "its cycles could not be stored", exc)
             return False
+        if self._left_by_history_error(start_date, end_date):
+            return False
         return await self._mark_explored(start_date, end_date)
+
+    async def _hand_over_history(
+        self, history: HistoricalDataSet, start_time: datetime, end_time: datetime
+    ) -> None:
+        """Hand the history over; an error is kept, so that the cycles are still extracted."""
+        self._history_error = None
+        try:
+            await _call(self._on_history_read, history, start_time, end_time)
+        except Exception as exc:
+            self._history_error = exc
+
+    def _left_by_history_error(self, start_date: date, end_date: date) -> bool:
+        """Leave a period unexplored if what else is learned from its history failed."""
+        if self._history_error is None:
+            return False
+        self._leave_unexplored(
+            start_date, end_date, "its cooling could not be learned", self._history_error
+        )
+        return True
 
     async def _process_day_by_day(self, start_date: date, end_date: date, error: Exception) -> bool:
         """Extract the days of a failed period one by one.
@@ -450,6 +480,7 @@ class RecordingExtractionQueue:
 
         historical_data_set = await self._fetch_period_history(start_time, end_time)
         self._coverage = history_coverage(historical_data_set, end_time)
+        await self._hand_over_history(historical_data_set, start_time, end_time)
 
         if self._lacks_heating_state(historical_data_set):
             self._warn_no_hvac_action()
