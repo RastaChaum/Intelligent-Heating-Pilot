@@ -76,7 +76,7 @@ Follow [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) conventions:
 
 - Write for users, not developers. Translate technical commit messages into plain-language user impact.
 - Never expose internal implementation details (class names, module paths, etc.) unless necessary for user action.
-- Keep each entry to one line when possible.
+- One entry per issue and one short sentence per entry: follow the Changelog section of `docs/contributors/DEVELOPMENT_STANDARDS.md`.
 
 ---
 

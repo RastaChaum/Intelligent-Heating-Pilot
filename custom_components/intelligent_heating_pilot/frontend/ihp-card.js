@@ -15,8 +15,7 @@ import {
   getPreheats,
   getSlopes,
   listInstances,
-  reextractCycles,
-  resetLearning,
+  relearn,
   setCyclesExcluded,
   setLearningMode,
 } from "./ihp-api.js";
@@ -57,17 +56,16 @@ import {
   newestFirst,
   outdatedSummary,
   parseHistory,
-  rereadRange,
   shiftAnchor,
   timelineReadout,
   timelineWindow,
+  unrecordedCycles,
   valueAt,
   withCurrentAnticipation,
 } from "./ihp-data.js";
 import {
   addDays,
   dayKey,
-  dayStart,
   esc,
   fmtDate,
   fmtDateTime,
@@ -98,7 +96,7 @@ export const DEFAULT_CONFIG = {
 const NARROW_WIDTH = 640;
 const REFRESH_MS = 5 * 60 * 1000;
 const RELOAD_DEBOUNCE_MS = 2000;
-const RESET_RELOAD_MS = 5000;
+const RELEARN_RELOAD_MS = 5000;
 const PAGE_SIZE = 25;
 const PERIODS = [1, 3, 7];
 const ZOOM_CHROME_PX = 190;
@@ -130,7 +128,6 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._filter = "all";
     this._shown = PAGE_SIZE;
     this._busy = false;
-    this._rereading = false;
     this._watched = new Map();
     this._daysOverride = null;
     this._anchor = null;
@@ -240,7 +237,6 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       preheats: [],
       history: null,
       detection: null,
-      reread: null,
     };
   }
 
@@ -481,12 +477,11 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       exclude: () => this._toggleCycles([target.dataset.id], true),
       include: () => this._toggleCycles([target.dataset.id], false),
       "exclude-outdated": () => this._excludeOutdated(),
-      reread: () => this._reread(target.dataset.start, target.dataset.end),
       "include-outdated": () => this._includeOutdated(),
-      reset: () => this._askReset(),
+      relearn: () => this._askRelearn(),
       "learn-mode": () => this._askLearningMode(target.dataset.mode),
       "confirm-learn-mode": () => this._chooseLearningMode(target.dataset.mode),
-      "confirm-reset": () => this._reset(),
+      "confirm-relearn": () => this._relearn(),
     };
     handlers[action]?.();
   }
@@ -613,41 +608,31 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     );
   }
 
-  /** Read days again from the recorder, and keep what it found under the period (#352). */
-  async _reread(start, end) {
-    if (this._busy) return;
-    const t = this._t;
-    const data = this._data;
-    const key = this._periodKey();
-    this._rereading = true;
-    data.reread = null;
-    try {
-      await this._runAction(
-        async () => {
-          const report = await reextractCycles(this._hass, this._instance.entry_id, start, end);
-          data.reread = { key, report };
-          return report;
-        },
-        ({ found, added }) => t("reread.result", { found, added }),
-      );
-    } finally {
-      this._rereading = false;
-      this._render();
-    }
-  }
-
   _includeOutdated() {
     const ids = outdatedSummary(this._data.cycles?.cycles || []).excludedForFormat.map((c) => c.id);
     return this._toggleCycles(ids, false);
   }
 
-  _askReset() {
+  /**
+   * What forgetting the cycles costs (#352): those the recorder no longer has the history of
+   * are lost for good. Empty when there is none.
+   */
+  _lossText() {
+    const { cycles = [], history_start: start } = this._data.cycles || {};
+    const count = unrecordedCycles(cycles, start);
+    if (count === null) return this._t("relearn.loss_unknown");
+    return count ? this._t("relearn.loss", { count, date: fmtDate(start, this._lang, this._tz) }) : "";
+  }
+
+  _askRelearn() {
     const t = this._t;
-    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("reset.title"))}</h3>
-      <p>${esc(t("reset.text"))}</p></div>
+    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("relearn.title"))}</h3>
+      <p>${esc(t("relearn.text"))}</p>
+      <label class="option"><input type="checkbox" name="forget"><span>${esc(t("relearn.forget"))}
+        <span class="muted small">${esc(t("relearn.forget_text"))} ${esc(this._lossText())}</span></span></label></div>
       <div class="actions">
         <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
-        <button class="action danger primary" data-action="confirm-reset">${esc(t("reset.confirm"))}</button>
+        <button class="action primary" data-action="confirm-relearn">${esc(t("relearn.confirm"))}</button>
       </div>`;
     this._confirm.showModal();
   }
@@ -657,7 +642,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const t = this._t;
     const name = t(`mode.${mode}`);
     this._confirm.innerHTML = `<div class="content"><h3>${esc(t("learn_mode.title", { mode: name }))}</h3>
-      <p>${esc(t("learn_mode.text", { mode: name }))}</p></div>
+      <p>${esc(t("learn_mode.text", { mode: name }))}</p><p><strong>${esc(this._lossText())}</strong></p></div>
       <div class="actions">
         <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
         <button class="action primary" data-action="confirm-learn-mode" data-mode="${esc(mode)}">${esc(t("learn_mode.confirm"))}</button>
@@ -676,16 +661,15 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._loadDetection();
   }
 
-  async _reset() {
+  async _relearn() {
+    const forget = this._confirm.querySelector("[name=forget]").checked;
     this._confirm.close();
-    const entityId = this._instance?.entities?.anticipated_start_time;
-    try {
-      await resetLearning(this._hass, entityId);
-      this._toast(this._t("toast.reset"));
-    } catch (err) {
-      this._toast(this._t("toast.failed", { error: err?.message || String(err) }));
-    }
-    setTimeout(() => this._load({ quiet: true }), RESET_RELOAD_MS);
+    await this._runAction(
+      () => relearn(this._hass, this._instance.entry_id, forget),
+      () => this._t("toast.relearn"),
+    );
+    // The history is read in the background: show its first cycles without waiting
+    setTimeout(() => this._load({ quiet: true }), RELEARN_RELOAD_MS);
   }
 
   async _openCycle(id, source = "stored") {
@@ -1117,8 +1101,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const comparison = live ? this._renderComparison(data) : "";
     if (!data.cycles.length) {
       const empty = live ? t("detect.empty", { period: this._periodLabel(this._period()) }) : t("cycles.empty");
-      const reread = live ? "" : this._renderReread();
-      return `<section id="cycles">${header}${comparison}<p class="muted">${esc(empty)}</p>${reread}</section>`;
+      return `<section id="cycles">${header}${comparison}<p class="muted">${esc(empty)}</p></section>`;
     }
     const scope = live && this._cycleScope.kind === "all" ? { kind: "period" } : this._cycleScope;
     const scoped = cyclesInScope(data.cycles, scope, this._period());
@@ -1147,7 +1130,6 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     return `<section id="cycles">${header}${comparison}${banner}
       ${this._renderScope(scope, cycles.length, live)}
       <div class="segmented" style="margin-bottom:8px">${filters}</div>${list}${more}
-      ${live || scope.kind !== "period" ? "" : this._renderReread()}
       <p class="muted small">${esc(footnote)}</p></section>`;
   }
 
@@ -1228,43 +1210,6 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       .map(([kind, label]) => `<button class="link" data-action="scope" data-scope="${kind}">${esc(t(label))}</button>`)
       .join("");
     return `<div class="scope${scope.kind === "hour" ? " hour" : ""}"><span>${esc(text)}</span>${buttons}</div>`;
-  }
-
-  /** Days as dates of Home Assistant: one, or the first and the last. */
-  _daysLabel(start, end) {
-    const zone = this._hass?.config?.time_zone;
-    const label = (day) => fmtDate(dayStart(day, zone), this._lang, zone);
-    return start === end ? label(start) : `${label(start)} → ${label(end)}`;
-  }
-
-  /**
-   * Read the days of the period again (#352), for administrators: it brings back cycles a
-   * failed extraction lost. Then what the last reading of this period found.
-   */
-  _renderReread() {
-    if (!this._isAdmin || !this._config.show_timeline) return "";
-    const range = rereadRange({
-      period: this._period(),
-      now: Date.now(),
-      retentionDays: this._data.cycles?.retention_days || 30,
-      timeZone: this._hass?.config?.time_zone,
-    });
-    if (!range) return "";
-    const t = this._t;
-    const label = t(this._rereading ? "reread.busy" : "reread.button");
-    const disabled = this._busy ? " disabled" : "";
-    return `<div class="reread"><button class="action" data-action="reread" data-start="${range.start}" data-end="${range.end}" title="${esc(t("reread.title"))}"${disabled}>${esc(label)}</button>
-      <span class="muted small">${esc(this._daysLabel(range.start, range.end))}</span>${this._renderRereadReport()}</div>`;
-  }
-
-  _renderRereadReport() {
-    const reread = this._data.reread;
-    if (reread?.key !== this._periodKey()) return "";
-    const t = this._t;
-    const { found, added, failed_days: failed } = reread.report;
-    const days = failed.map((day) => this._daysLabel(day, day)).join(", ");
-    const failure = failed.length ? `<div class="failed">${esc(t("reread.failed", { days }))}</div>` : "";
-    return `<div class="report small">${esc(t("reread.result", { found, added }))}${failure}</div>`;
   }
 
   _missingText(fields) {
@@ -1348,10 +1293,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
 
   _renderFooter() {
     const t = this._t;
-    const reset = this._isAdmin
-      ? `<button class="action danger" data-action="reset">${esc(t("action.reset"))}</button>`
+    const button = this._isAdmin
+      ? `<button class="action" data-action="relearn"${this._busy ? " disabled" : ""}>${esc(t("action.relearn"))}</button>`
       : "";
-    return `<div class="footer"><span class="muted small">${esc(t("msg.config_hint"))}</span>${reset}</div>`;
+    return `<div class="footer"><span class="muted small">${esc(t("msg.config_hint"))}</span>${button}</div>`;
   }
 
   _yesNo(value) {

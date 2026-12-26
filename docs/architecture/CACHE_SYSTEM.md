@@ -267,9 +267,23 @@ cases (#352):
 A failure of steps 3–7 does not matter here: the cycles are stored, and the next learning uses
 them. Today is never marked explored, although the daily refresh reads it.
 
-`HeatingCycleLifecycleManager.reextract_days()` removes days from `explored_dates` and extracts
-them again on request. Stored cycles are never removed, and win over an extracted cycle that
-overlaps them.
+### 5.4 Relearning from the History
+
+A learning reset, a change of learning mode and the recovery of lost cycles are one operation,
+`HeatingApplication.async_relearn(scope)`: forget, then read every missing day within the
+retention at once. `RelearnScope` says what is forgotten:
+
+| Scope | Asked by | Forgotten |
+| --- | --- | --- |
+| `HISTORY` | the card | `explored_dates` only |
+| `CYCLES` | a change of learning mode | cycles, slopes, dead time, `explored_dates` |
+| `EVERYTHING` | the card with *Also forget the rest*, `reset_learning` | the same, and the measured arrivals |
+
+Every extraction (startup, daily refresh, backfill, relearning) stores its cycles the same way,
+through `reconcile_cycles()`: a stored cycle is replaced only if its whole history was read again.
+It is kept if the recorder purged part of it, or if it runs over the edge of the period read. The
+Recorder keeps no heating state beyond its own retention, so a removed cycle could not be rebuilt.
+A period where no cycle is found removes none.
 
 ---
 

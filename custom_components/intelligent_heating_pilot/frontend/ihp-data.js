@@ -279,19 +279,13 @@ export function detectionRange(period, now) {
 }
 
 /**
- * Days of the period shown that IHP can read again (#352): finished days only, within the
- * retention. `timeZone` is the one of Home Assistant, whose days IHP counts. Null when the
- * period has none.
+ * Number of stored cycles the recorder no longer has the history of (#352): forgetting them
+ * is final. Null when it is unknown where that history starts.
  */
-export function rereadRange({ period, now, retentionDays, timeZone = undefined }) {
-  const today = dayKey(now, timeZone);
-  const oldest = addDays(today, -retentionDays);
-  const yesterday = addDays(today, -1);
-  const first = dayKey(period.start, timeZone);
-  const last = dayKey(period.end - 1, timeZone);
-  const start = first > oldest ? first : oldest;
-  const end = last < yesterday ? last : yesterday;
-  return start <= end ? { start, end } : null;
+export function unrecordedCycles(cycles, historyStart) {
+  const start = toDate(historyStart);
+  if (!start) return null;
+  return cycles.filter((c) => toDate(c.start_time) < start).length;
 }
 
 /**

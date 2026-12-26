@@ -37,10 +37,10 @@ import {
   newestFirst,
   outdatedSummary,
   parseHistory,
-  rereadRange,
   shiftAnchor,
   timelineReadout,
   timelineWindow,
+  unrecordedCycles,
   valueAt,
   withCurrentAnticipation,
 } from "../../custom_components/intelligent_heating_pilot/frontend/ihp-data.js";
@@ -463,15 +463,10 @@ test("the comparison flags the mode learned from and counts the unused cycles (#
   assert.deepEqual(withArrivals.map((r) => r.arrivals), [{ preheats_count: 3 }, null]);
 });
 
-test("days to read again are the finished days of the period within retention", () => {
-  const now = Date.UTC(2026, 11, 25, 12);
-  const range = (start, end, retentionDays = 30) =>
-    rereadRange({ period: { start, end }, now, retentionDays, timeZone: UTC });
-  const day = (d) => Date.UTC(2026, 11, d);
+test("cycles older than the recorder history are counted, if its start is known", () => {
+  const cycles = ["2026-12-01T05:00:00Z", "2026-12-16T03:59:00Z", "2026-12-16T04:00:00Z"].map((start_time) => ({ start_time }));
 
-  assert.deepEqual(range(day(10), day(13)), { start: "2026-12-10", end: "2026-12-12" });
-  assert.deepEqual(range(now - 3 * 86400000, now + 3600000), { start: "2026-12-22", end: "2026-12-24" });
-  assert.deepEqual(range(day(10), day(13), 14), { start: "2026-12-11", end: "2026-12-12" });
-  assert.equal(range(day(25), day(26)), null);
-  assert.equal(range(day(1), day(4), 14), null);
+  assert.equal(unrecordedCycles(cycles, "2026-12-16T04:00:00+00:00"), 2);
+  assert.equal(unrecordedCycles(cycles, "2026-11-01T00:00:00+00:00"), 0);
+  assert.equal(unrecordedCycles(cycles, null), null);
 });
