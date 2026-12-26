@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from ..domain.interfaces.device_config_reader_interface import DeviceConfig
@@ -20,6 +21,7 @@ from ..infrastructure.adapters.scheduled_slot_history_reader import (
 )
 from ..infrastructure.adapters.utils import get_entity_name
 from ..infrastructure.adapters.vtherm_attribute_mapper import VThermAttributeMapper
+from ..infrastructure.adapters.window_history_reader import HAWindowHistoryReader
 from ..infrastructure.recorder_queue import get_extraction_semaphore, get_recorder_queue
 from .heating_cycle_lifecycle_manager import HeatingCycleLifecycleManager
 
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
         ITimerScheduler,
     )
     from ..domain.interfaces.heating_cycle_service_interface import IHeatingCycleService
+    from ..domain.value_objects.historical_data import HistoricalDataSet
     from .lhs_lifecycle_manager import LhsLifecycleManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,6 +62,8 @@ class HeatingCycleLifecycleManagerFactory:
         dead_time_updated_callback: Callable[[float | None], None] | None = None,
         on_extraction_complete_callback: Callable[[], None] | None = None,
         cycle_exclusion_storage: ICycleExclusionStorage | None = None,
+        on_history_read: Callable[[HistoricalDataSet, datetime, datetime], Awaitable[None]]
+        | None = None,
     ) -> HeatingCycleLifecycleManager:
         """Create the HeatingCycleLifecycleManager of one device load.
 
@@ -80,6 +85,8 @@ class HeatingCycleLifecycleManagerFactory:
             dead_time_updated_callback: Optional callback fired after dead time persistence.
             on_extraction_complete_callback: Optional callback fired after cycle extraction completes.
             cycle_exclusion_storage: Optional storage of the cycles excluded from learning.
+            on_history_read: Optional callback given the history of each extracted period; the
+                history of the window sensor is then read too (#332).
 
         Returns:
             A new HeatingCycleLifecycleManager for this load of the device.
@@ -118,6 +125,8 @@ class HeatingCycleLifecycleManagerFactory:
                     hass, get_recorder_queue(hass), device_config.temperature_out_entity_id
                 )
             )
+        if on_history_read is not None:
+            historical_adapters.append(HAWindowHistoryReader(hass, get_recorder_queue(hass)))
         _LOGGER.debug(
             "Configured %d historical adapter(s) for device_id=%s with dynamic entity detection",
             len(historical_adapters),
@@ -137,6 +146,7 @@ class HeatingCycleLifecycleManagerFactory:
             on_extraction_complete_callback=on_extraction_complete_callback,
             cycle_exclusion_storage=cycle_exclusion_storage,
             device_name=lambda: get_entity_name(hass, climate_entity_id),
+            on_history_read=on_history_read,
         )
 
         return manager

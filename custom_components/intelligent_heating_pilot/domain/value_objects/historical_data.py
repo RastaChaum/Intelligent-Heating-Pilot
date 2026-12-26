@@ -26,6 +26,8 @@ class HistoricalDataKey(Enum):
     # Slots of the schedule that came due: one measurement per slot, timestamped when the
     # slot came due, valued with its target temperature (°C)
     SCHEDULED_SLOT = "scheduled_slot"
+    # Whether a window of the room is open (bool), when something tells it (#332)
+    WINDOW_OPEN = "window_open"
 
     # Ajoutez d'autres clés au besoin
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -87,6 +87,8 @@ class HeatingCycleLifecycleManager:
         on_extraction_complete_callback: Callable[[], None] | None = None,
         cycle_exclusion_storage: ICycleExclusionStorage | None = None,
         device_name: Callable[[], str] | None = None,
+        on_history_read: Callable[[HistoricalDataSet, datetime, datetime], Awaitable[None]]
+        | None = None,
     ) -> None:
         """Initialize the lifecycle manager.
 
@@ -107,6 +109,8 @@ class HeatingCycleLifecycleManager:
                 learning; without it no cycle is excluded.
             device_name: Gives the friendly name of the device, for the logs; read when
                 logging, as the thermostat may load after IHP.
+            on_history_read: Optional callback given the history of each extracted period, to
+                learn from it something else than heating cycles (#332).
         """
         self._device_config = device_config
         self._heating_cycle_service = heating_cycle_service
@@ -120,6 +124,7 @@ class HeatingCycleLifecycleManager:
         self._on_extraction_complete_callback = on_extraction_complete_callback
         self._cycle_exclusion_storage = cycle_exclusion_storage
         self._device_name = device_name
+        self._on_history_read = on_history_read
 
         # In-memory cache for fast repeated lookups
         # Key: (device_id, target_date) → list[HeatingCycle]
@@ -572,6 +577,7 @@ class HeatingCycleLifecycleManager:
             task_range_days=self._device_config.task_range_days,
             extraction_semaphore=self._extraction_semaphore,
             device_name=self._device_name,
+            on_history_read=self._on_history_read,
         )
         return queue
 

@@ -303,6 +303,25 @@ class TestHeatingApplicationResetLearning:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("scope", "forgotten"),
+        [
+            (RelearnScope.EVERYTHING, True),
+            (RelearnScope.CYCLES, False),
+            (RelearnScope.HISTORY, False),
+        ],
+    )
+    async def test_only_a_full_reset_forgets_how_the_room_cools(
+        self, app_with_stale_caches: HeatingApplication, scope: RelearnScope, forgotten: bool
+    ) -> None:
+        """The cooling does not depend on how heating cycles are detected (#332)."""
+        app_with_stale_caches._cooling = Mock(reset=AsyncMock())
+
+        await app_with_stale_caches.async_relearn(scope)
+
+        assert app_with_stale_caches._cooling.reset.await_count == int(forgotten)
+
+    @pytest.mark.asyncio
     async def test_sensor_caches_are_reset(self, app_with_stale_caches: HeatingApplication) -> None:
         """Global LHS goes back to default and previously learned hours become unknown."""
         await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)

@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -24,9 +25,11 @@ from .const import (
     ATTR_NEXT_TARGET_TEMP,
     CONF_NAME,
     DOMAIN,
+    EVENT_COOLING_UPDATED,
     EVENT_DEAD_TIME_UPDATED,
 )
 from .domain.services.contextual_hour import contextual_hour
+from .domain.value_objects.cooling import CoolingReport
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +57,7 @@ async def async_setup_entry(
         ),  # Phase 4: New
         # Dead time learning sensor
         IntelligentHeatingPilotDeadTimeSensor(coordinator, config_entry, name),
+        IntelligentHeatingPilotCoolingSensor(coordinator, config_entry, name),
     ]
 
     async_add_entities(sensors, True)
@@ -673,3 +677,69 @@ class IntelligentHeatingPilotDeadTimeSensor(SensorEntity):
         self._dead_time = dead_time if dead_time is not None else None
         if self.hass is not None:
             self.async_write_ha_state()
+
+
+class IntelligentHeatingPilotCoolingSensor(SensorEntity):
+    """°C the room loses in the first hour after its heater stops (#332).
+
+    Given for the indoor-outdoor gap the room usually has at night, so it moves when the room is
+    better known and not with the weather of the day.
+    """
+
+    _attr_name = "Temperature Lost in One Hour"
+    _attr_icon = "mdi:thermometer-minus"
+    # No device class: Home Assistant would convert a difference like a temperature
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_suggested_display_precision = 1
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, coordinator: Any, config_entry: ConfigEntry, name: str) -> None:
+        """Initialize the sensor."""
+        self._coordinator = coordinator
+        self._config_entry = config_entry
+        self._attr_unique_id = f"{config_entry.entry_id}_cooling"
+        self._attr_device_info = _build_device_info(config_entry, name)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the °C lost, None until enough nights were learned."""
+        report: CoolingReport | None = self._coordinator.cooling_report
+        if report is None or report.lost_in_display_time is None:
+            return None
+        return round(report.lost_in_display_time, 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return how far the learning went and the °C lost at the other durations."""
+        report: CoolingReport | None = self._coordinator.cooling_report
+        if report is None:
+            return {}
+        model = report.model
+        return {
+            "status": report.status.value,
+            "segments_count": report.segments_count,
+            "temperature_lost": {
+                f"{minutes / 60:g} h": round(lost, 2) for minutes, lost in report.lost_by_minutes
+            },
+            "usual_gap": round(model.usual_gap, 1) if model and model.usual_gap else None,
+            "outdoor_source": model.uses_outdoor if model else None,
+            "window_source": self._coordinator.get_window_sensor(),
+            "speed_hours": round(model.speed_hours, 1) if model and model.speed_hours else None,
+            "shape": model.shape if model else None,
+        }
+
+    async def async_added_to_hass(self) -> None:
+        """Write the state again each time the cooling model changes."""
+        await super().async_added_to_hass()
+
+        @callback
+        def handle_cooling_updated(event: Any) -> None:
+            if (event.data or {}).get("entry_id") == self._config_entry.entry_id:
+                self.async_write_ha_state()
+
+        self.async_on_remove(
+            self.hass.bus.async_listen(EVENT_COOLING_UPDATED, handle_cooling_updated)
+        )

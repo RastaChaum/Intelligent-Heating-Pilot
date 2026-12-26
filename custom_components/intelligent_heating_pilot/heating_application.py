@@ -24,13 +24,20 @@ from .application.use_cases import (
     ChooseLearningModeUseCase,
     CompareCycleDetectionUseCase,
     ControlPreheatingUseCase,
+    LearnCoolingUseCase,
     LearningInsightsUseCase,
     ManageCycleExclusionsUseCase,
     ScheduleAnticipationActionUseCase,
     TrackPreheatArrivalUseCase,
     UpdateCacheDataUseCase,
 )
-from .const import CONF_IHP_ENABLED, DECISION_MODE_SIMPLE, DOMAIN, EVENT_DEAD_TIME_UPDATED
+from .const import (
+    CONF_IHP_ENABLED,
+    DECISION_MODE_SIMPLE,
+    DOMAIN,
+    EVENT_COOLING_UPDATED,
+    EVENT_DEAD_TIME_UPDATED,
+)
 from .domain.constants import DEFAULT_LEARNED_SLOPE
 from .domain.interfaces.device_config_reader_interface import DeviceConfig
 from .domain.interfaces.scheduler_reader_interface import ISchedulerReader
@@ -47,6 +54,7 @@ from .domain.services.rise_cycle_extraction_service import RiseCycleExtractionSe
 from .domain.services.rise_identification_service import RiseIdentificationService
 from .domain.services.switchable_cycle_detector import SwitchableCycleDetector
 from .domain.value_objects import SchedulerKind
+from .domain.value_objects.cooling import CoolingReport
 from .domain.value_objects.cycle_detection_mode import (
     DEFAULT_LEARNING_DETECTION_MODE,
     CycleDetectionMode,
@@ -56,6 +64,7 @@ from .infrastructure.adapters import (
     HAClimateCommander,
     HAClimateDataReader,
     HAContextReader,
+    HACoolingSegmentStorage,
     HacsRunActionActuator,
     HAEnvironmentReader,
     HAHeatingCycleStorage,
@@ -66,6 +75,7 @@ from .infrastructure.adapters import (
     HASchedulerReader,
     HASunReader,
     HATimerScheduler,
+    find_window_sensor,
 )
 from .infrastructure.adapters.climate_scheduler_reader import HAClimateSchedulerReader
 from .infrastructure.adapters.cycle_exclusion_storage import HACycleExclusionStorage
@@ -167,6 +177,9 @@ class HeatingApplication:
         self._cycle_detector: SwitchableCycleDetector | None = None
         self._learning_mode_choice: ChooseLearningModeUseCase | None = None
         self._cycle_exclusions: ManageCycleExclusionsUseCase | None = None
+
+        # How the room cools once its heater stopped (#332)
+        self._cooling: LearnCoolingUseCase | None = None
 
         # Lifecycle managers
         self._heating_cycle_manager: HeatingCycleLifecycleManager | None = None
@@ -392,6 +405,17 @@ class HeatingApplication:
             timer_scheduler=self._timer_scheduler,
         )
 
+        # Learns from the history read for the heating cycles (#332)
+        self._cooling = LearnCoolingUseCase(
+            device_id=self._device_id,
+            store=HACoolingSegmentStorage(self.hass, self._device_id),
+            sun_reader=HASunReader(self.hass),
+            now=dt_util.now,
+            retention_days=lambda: self._data_retention_days,
+            on_learned=self._fire_cooling_updated_event,
+        )
+        await self._cooling.restore()
+
         # Create heating cycle lifecycle manager (after LHS manager is available)
         self._heating_cycle_manager = HeatingCycleLifecycleManagerFactory.create(
             hass=self.hass,
@@ -404,6 +428,7 @@ class HeatingApplication:
             dead_time_updated_callback=self._fire_dead_time_updated_event,
             on_extraction_complete_callback=self._on_extraction_complete,
             cycle_exclusion_storage=exclusion_storage,
+            on_history_read=self._cooling.learn_from_history,
         )
         self._learning_insights = LearningInsightsUseCase(
             device_id=self._device_id,
@@ -869,6 +894,9 @@ class HeatingApplication:
             await orchestrator.reset_all_learning_data(
                 device_id=self._device_id, keep_arrivals=scope is RelearnScope.CYCLES
             )
+            # The cooling does not depend on how heating cycles are detected (#351)
+            if scope is RelearnScope.EVERYTHING and self._cooling is not None:
+                await self._cooling.reset()
         finally:
             await self._refresh_after_reset()
 
@@ -919,6 +947,19 @@ class HeatingApplication:
                 "learned_dead_time": learned_dead_time,
             },
         )
+
+    def _fire_cooling_updated_event(self) -> None:
+        """Tell the sensor that what the room learned of its cooling changed (#332)."""
+        self.hass.bus.async_fire(EVENT_COOLING_UPDATED, {"entry_id": self._device_id})
+
+    @property
+    def cooling_report(self) -> CoolingReport | None:
+        """How the room cools once its heater stopped; None until loaded (#332)."""
+        return self._cooling.report if self._cooling is not None else None
+
+    def get_window_sensor(self) -> str | None:
+        """The window sensor that ends a cooling period, if the thermostat has one (#332)."""
+        return find_window_sensor(self.hass, self._climate_id)
 
     async def refresh_caches(self) -> None:
         """Refresh the global and contextual LHS caches used by sensors.

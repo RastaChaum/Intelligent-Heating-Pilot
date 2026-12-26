@@ -52,6 +52,7 @@ CENTRAL_ENTRY_TITLES = {"fr": "Configuration centrale"}
 # hass.data[DOMAIN] key of the central values the devices were last reloaded with.
 CENTRAL_APPLIED_KEY = "central_applied_values"
 EVENT_DEAD_TIME_UPDATED = f"{DOMAIN}_dead_time_updated"
+EVENT_COOLING_UPDATED = f"{DOMAIN}_cooling_updated"
 # Configuration keys
 CONF_NAME = "name"
 CONF_DATA_RETENTION_DAYS = (
