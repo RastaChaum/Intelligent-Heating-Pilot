@@ -3,7 +3,7 @@
 One explainable reason replaces the threshold verdicts of the current extraction
 (``no_heating_phase``, ``no_heating_slope``): a rise whose fit is too poor is "not
 identifiable". A rise whose slope is far above the device's usual slope was inflated by another
-heat source during the demand (sun, cooking) and is excluded until #310 removes that heat.
+heat source during the demand (sun, cooking) and is excluded. A short burst of such heat is found by ``warming_anomaly`` (#310).
 """
 
 from __future__ import annotations

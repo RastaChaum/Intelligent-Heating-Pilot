@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 
 from ..constants import DEAD_TIME_TEMP_RISE_C
-from .heating_rise import RiseFit, RiseVerdict
+from .heating_rise import RiseFit, RiseVerdict, WarmingPeak
 
 
 class HeatingAction(Enum):
@@ -111,6 +111,11 @@ class HeatingCycle:
              thresholds.
         identification_verdict: Whether that rise can be learned from. None for a cycle
             measured with thresholds.
+        warming_peak: Fastest warming of that rise (#310). None for a cycle measured with
+            thresholds, and for cycles cached before it was recorded.
+        abnormal_warming: Whether the room warmed far faster than in its other cycles: heat
+            the heater did not make (#310). Like ``excluded``, it is not stored: it depends
+            on the other cycles, so it is set whenever cycles are handed to learning.
         excluded: Whether the user excluded the cycle from learning (#329). It is not part
                   of the measured record and is not stored with it: exclusions are kept
                   apart, so they outlive a re-extraction, and applied whenever cycles are
@@ -135,6 +140,8 @@ class HeatingCycle:
     plateau_start_temp: float | None = None
     fit: RiseFit | None = None
     identification_verdict: RiseVerdict | None = None
+    warming_peak: WarmingPeak | None = None
+    abnormal_warming: bool = False
     excluded: bool = False
 
     @property

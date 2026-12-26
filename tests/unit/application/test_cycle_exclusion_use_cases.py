@@ -23,6 +23,7 @@ from custom_components.intelligent_heating_pilot.domain.value_objects import (
     SlotAction,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
+    RiseVerdict,
     WarmingPeak,
 )
 from tests.cycle_exclusion_stack import DEVICE_ID, build_learning_stack
@@ -252,9 +253,15 @@ class TestAbnormalWarming:
 
     @staticmethod
     def _bathroom() -> list[HeatingCycle]:
-        usual = [replace(_cycle(day), warming_peak=WarmingPeak(0.3, 0.1)) for day in range(8)]
-        shower = replace(_cycle(8, rise=4.0), warming_peak=WarmingPeak(1.5, 0.1))
-        return [*usual, shower]
+        cycles = [(_cycle(day), 0.3) for day in range(8)] + [(_cycle(8, rise=4.0), 1.5)]
+        return [
+            replace(
+                cycle,
+                identification_verdict=RiseVerdict.LEARNABLE,
+                warming_peak=WarmingPeak(gain, 0.1),
+            )
+            for cycle, gain in cycles
+        ]
 
     async def test_it_is_not_learned_from_and_the_card_says_why(self) -> None:
         stack = build_learning_stack(self._bathroom())

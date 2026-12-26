@@ -136,11 +136,12 @@ The stages of `rise_fit`:
 | `RiseSegmenter` | domain service | Anchors a rise on the start of a heating demand (setpoint step up, heating mode back on, heating resumed after 30 idle minutes far enough below the target) and follows it until the room holds its target, the demand is interrupted, the 6-hour horizon or the end of the data. A load shedding (VTherm `power` preset) of up to 15 minutes is bridged and recorded on the segment; a longer one ends the rise. A heating mode off of up to 15 minutes is bridged too but stays in the heating time, and heating back on after it is no anchor unless the target was raised meanwhile; a longer off ends the rise where it started. The end of a shedding anchors a setpoint step up only when the target is above the one it interrupted. A target lowered for less than 2 minutes is ignored. An interruption is measured when it ends as well as while it lasts |
 | `rise_fit` | domain service | Resamples the rise every minute (last value held, bridged sheddings left out of the heating time) and fits a continuous piecewise-linear model: flat or falling first piece, ramp, optional plateau; hinges searched with prefix sums, variant chosen by BIC |
 | `rise_learnability` | domain service | One verdict per rise: `disturbed`, `not_identifiable` (readings, RMSE, R², amplitude), `implausible_slope` (above 3 × the median learnable slope), else `learnable` |
+| `warming_anomaly` | domain service | Records the fastest 15 minutes of each rise (`WarmingPeak`), then marks the cycles above median + 3.5 robust deviations (MAD) of the learnable, non-excluded cycles of the room (#310). Marked by `HeatingCycleLifecycleManager` over every stored cycle, after the user's exclusions; never stored |
 | `ICycleIdentifier` / `RiseIdentificationService` | domain port / domain service | The three stages above, producing `HeatingRise` value objects |
 | `heating_state` | domain service | Reads mode, action and disturbance presets of a heating-state record, for both modes |
 
 `learning_verdict` maps the verdict of a rise onto the learning verdicts the card shows
-(`used`, `disturbed`, `not_identifiable`, `implausible_slope`).
+(`used`, `disturbed`, `not_identifiable`, `implausible_slope`, `abnormal_warming`).
 
 `CompareCycleDetectionUseCase` runs every mode on one recorder read of a period (at most
 14 days, read through `HeatingCycleLifecycleManager.read_history`, which shares the extraction

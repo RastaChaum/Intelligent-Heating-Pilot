@@ -82,7 +82,9 @@ function buildCycles(raw, now, slots) {
     const disturbed = !legacy && index === raw.length - 6;
     const outdoor = c.outdoor.reduce((a, b) => a + b, 0) / c.outdoor.length;
     let reason = "used";
+    const shower = !legacy && index === raw.length - 2;
     if (disturbed) reason = "disturbed";
+    else if (shower) reason = "abnormal_warming";
     else if (slope <= 0) reason = "no_heating_slope";
     return {
       id: new Date(c.start).toISOString(),
@@ -100,6 +102,7 @@ function buildCycles(raw, now, slots) {
       disturbed: legacy ? null : disturbed,
       heating_phase_observed: legacy ? null : true,
       scheduled_slot_time: late ? new Date(late.slot).toISOString() : null,
+      warming_peak: legacy ? null : shower ? 6.4 : 1.2,
       plateau_start_time: null,
       plateau_start_temp: null,
       heating_phase_start: new Date(phaseStart).toISOString(),
@@ -277,6 +280,7 @@ export function createMockHass({ language = "en", admin = true } = {}) {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
     "intelligent_heating_pilot/cycles": () => ({
       retention_days: 30,
+      warming_limit: 2.4,
       cycles: model.cycles,
       summary: summary(),
       history_start: new Date(Date.now() - 2 * 86400000).toISOString(),

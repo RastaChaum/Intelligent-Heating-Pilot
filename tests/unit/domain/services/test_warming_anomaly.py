@@ -89,7 +89,9 @@ class TestWarmingPeak:
         assert peak is not None
         assert peak.gain == pytest.approx(0.2)
 
-    @pytest.mark.parametrize("readings", [[], _readings((0, 18.0)), _readings((0, 19.0), (9, 18.5))])
+    @pytest.mark.parametrize(
+        "readings", [[], _readings((0, 18.0)), _readings((0, 19.0), (9, 18.5))]
+    )
     def test_a_room_that_never_warmed_has_no_peak(
         self, readings: list[tuple[datetime, float]]
     ) -> None:
@@ -135,6 +137,20 @@ class TestAbnormalWarming:
         marked = mark_abnormal_warming([*_room(), _cycle(20, None)])
 
         assert learning_verdict(marked[-1]) is CycleLearningVerdict.USED
+
+    @pytest.mark.parametrize(
+        ("verdict", "expected"),
+        [
+            (RiseVerdict.NOT_IDENTIFIABLE, CycleLearningVerdict.ABNORMAL_WARMING),
+            (RiseVerdict.DISTURBED, CycleLearningVerdict.DISTURBED),
+        ],
+    )
+    def test_the_shower_names_why_a_rise_is_bent_but_not_a_disturbance(
+        self, verdict: RiseVerdict, expected: CycleLearningVerdict
+    ) -> None:
+        marked = mark_abnormal_warming([*_room(), _cycle(20, 1.5, identification_verdict=verdict)])
+
+        assert learning_verdict(marked[-1]) is expected
 
     def test_a_former_mark_is_cleared_when_the_cycle_is_usual_again(self) -> None:
         marked = mark_abnormal_warming([*_room(), _cycle(20, 0.35, abnormal_warming=True)])

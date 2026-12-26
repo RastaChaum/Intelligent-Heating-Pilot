@@ -25,7 +25,9 @@ from custom_components.intelligent_heating_pilot.domain.services.heating_cycle_s
     HeatingCycleService,
 )
 from custom_components.intelligent_heating_pilot.domain.services.learning_cycle_filter import (
+    CycleLearningVerdict,
     is_learnable_cycle,
+    learning_verdict,
 )
 from custom_components.intelligent_heating_pilot.domain.services.rise_cycle_extraction_service import (
     RiseCycleExtractionService,
@@ -35,6 +37,9 @@ from custom_components.intelligent_heating_pilot.domain.services.rise_identifica
 )
 from custom_components.intelligent_heating_pilot.domain.services.switchable_cycle_detector import (
     SwitchableCycleDetector,
+)
+from custom_components.intelligent_heating_pilot.domain.services.warming_anomaly import (
+    mark_abnormal_warming,
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_detection_mode import (
     DEFAULT_LEARNING_DETECTION_MODE,
@@ -441,9 +446,7 @@ def then_mode_restored(rise_context: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@given(
-    "a bathroom preheated on 9 mornings at 0.6 °C per hour, with a shower during the last one"
-)
+@given("a bathroom preheated on 9 mornings at 0.6 °C per hour, with a shower during the last one")
 def given_bathroom_mornings(rise_context: dict[str, Any]) -> None:
     builder = ClimateHistoryBuilder(DAY)
     for morning in range(9):

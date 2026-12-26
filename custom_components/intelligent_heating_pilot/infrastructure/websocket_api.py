@@ -386,6 +386,7 @@ def serialize_cycles(insight: CyclesInsight) -> dict[str, Any]:
 
     return {
         "retention_days": insight.retention_days,
+        "warming_limit": _rounded(insight.warming_limit_per_hour),
         "cycles": [serialize_cycle(cycle) for cycle in insight.cycles],
         "summary": {
             "total": len(insight.cycles),
@@ -476,6 +477,7 @@ def _cycle_values(cycle: HeatingCycle) -> dict[str, Any]:
         "heating_phase_start_temp": _rounded(cycle.heating_phase_start_temp, 2),
         "heating_phase_end": _iso(cycle.heating_phase_end_time),
         "heating_phase_end_temp": _rounded(cycle.heating_phase_end_temp, 2),
+        "warming_peak": _rounded(cycle.warming_peak.per_hour) if cycle.warming_peak else None,
         "fit": _fit_values(cycle),
     }
 

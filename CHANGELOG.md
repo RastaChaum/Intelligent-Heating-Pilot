@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Showers and ovens no longer distort learning** (#310) – In rise fit mode, a cycle that warms far faster than the room's others is left out, and the card can list the whole history.
+
 ### Fixed
 
 - **No more lost heating cycles** (#352) – A failed reading is retried, and **Learn again from the history** replaces the card's reset, keeping older cycles.

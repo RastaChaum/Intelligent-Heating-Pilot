@@ -24,6 +24,7 @@ from .heating_state import has_disturbance_preset, is_load_shedding
 from .rise_fit import fit_rise, resample_hold
 from .rise_learnability import fit_verdict, flag_implausible_slopes
 from .rise_segmenter import Reading, RiseSegmenter, float_readings
+from .warming_anomaly import warming_peak
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ class RiseIdentificationService(ICycleIdentifier):
             fit=fit,
             disturbed=disturbed,
             verdict=verdict,
+            warming_peak=warming_peak(indoors, segment.anchor_time, segment.end_time),
         )
 
 
