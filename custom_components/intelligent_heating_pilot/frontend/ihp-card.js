@@ -15,7 +15,7 @@ import {
   getPreheats,
   getSlopes,
   listInstances,
-  resetLearning,
+  relearn,
   setCyclesExcluded,
   setLearningMode,
 } from "./ihp-api.js";
@@ -59,6 +59,7 @@ import {
   shiftAnchor,
   timelineReadout,
   timelineWindow,
+  unrecordedCycles,
   valueAt,
   withCurrentAnticipation,
 } from "./ihp-data.js";
@@ -95,7 +96,7 @@ export const DEFAULT_CONFIG = {
 const NARROW_WIDTH = 640;
 const REFRESH_MS = 5 * 60 * 1000;
 const RELOAD_DEBOUNCE_MS = 2000;
-const RESET_RELOAD_MS = 5000;
+const RELEARN_RELOAD_MS = 5000;
 const PAGE_SIZE = 25;
 const PERIODS = [1, 3, 7];
 const ZOOM_CHROME_PX = 190;
@@ -477,10 +478,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       include: () => this._toggleCycles([target.dataset.id], false),
       "exclude-outdated": () => this._excludeOutdated(),
       "include-outdated": () => this._includeOutdated(),
-      reset: () => this._askReset(),
+      relearn: () => this._askRelearn(),
       "learn-mode": () => this._askLearningMode(target.dataset.mode),
       "confirm-learn-mode": () => this._chooseLearningMode(target.dataset.mode),
-      "confirm-reset": () => this._reset(),
+      "confirm-relearn": () => this._relearn(),
     };
     handlers[action]?.();
   }
@@ -612,13 +613,26 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     return this._toggleCycles(ids, false);
   }
 
-  _askReset() {
+  /**
+   * What forgetting the cycles costs (#352): those the recorder no longer has the history of
+   * are lost for good. Empty when there is none.
+   */
+  _lossText() {
+    const { cycles = [], history_start: start } = this._data.cycles || {};
+    const count = unrecordedCycles(cycles, start);
+    if (count === null) return this._t("relearn.loss_unknown");
+    return count ? this._t("relearn.loss", { count, date: fmtDate(start, this._lang, this._tz) }) : "";
+  }
+
+  _askRelearn() {
     const t = this._t;
-    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("reset.title"))}</h3>
-      <p>${esc(t("reset.text"))}</p></div>
+    this._confirm.innerHTML = `<div class="content"><h3>${esc(t("relearn.title"))}</h3>
+      <p>${esc(t("relearn.text"))}</p>
+      <label class="option"><input type="checkbox" name="forget"><span>${esc(t("relearn.forget"))}
+        <span class="muted small">${esc(t("relearn.forget_text"))} ${esc(this._lossText())}</span></span></label></div>
       <div class="actions">
         <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
-        <button class="action danger primary" data-action="confirm-reset">${esc(t("reset.confirm"))}</button>
+        <button class="action primary" data-action="confirm-relearn">${esc(t("relearn.confirm"))}</button>
       </div>`;
     this._confirm.showModal();
   }
@@ -628,7 +642,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const t = this._t;
     const name = t(`mode.${mode}`);
     this._confirm.innerHTML = `<div class="content"><h3>${esc(t("learn_mode.title", { mode: name }))}</h3>
-      <p>${esc(t("learn_mode.text", { mode: name }))}</p></div>
+      <p>${esc(t("learn_mode.text", { mode: name }))}</p><p><strong>${esc(this._lossText())}</strong></p></div>
       <div class="actions">
         <button class="action" data-action="close-dialog">${esc(t("action.cancel"))}</button>
         <button class="action primary" data-action="confirm-learn-mode" data-mode="${esc(mode)}">${esc(t("learn_mode.confirm"))}</button>
@@ -647,16 +661,15 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     this._loadDetection();
   }
 
-  async _reset() {
+  async _relearn() {
+    const forget = this._confirm.querySelector("[name=forget]").checked;
     this._confirm.close();
-    const entityId = this._instance?.entities?.anticipated_start_time;
-    try {
-      await resetLearning(this._hass, entityId);
-      this._toast(this._t("toast.reset"));
-    } catch (err) {
-      this._toast(this._t("toast.failed", { error: err?.message || String(err) }));
-    }
-    setTimeout(() => this._load({ quiet: true }), RESET_RELOAD_MS);
+    await this._runAction(
+      () => relearn(this._hass, this._instance.entry_id, forget),
+      () => this._t("toast.relearn"),
+    );
+    // The history is read in the background: show its first cycles without waiting
+    setTimeout(() => this._load({ quiet: true }), RELEARN_RELOAD_MS);
   }
 
   async _openCycle(id, source = "stored") {
@@ -1280,10 +1293,10 @@ class IntelligentHeatingPilotCard extends HTMLElement {
 
   _renderFooter() {
     const t = this._t;
-    const reset = this._isAdmin
-      ? `<button class="action danger" data-action="reset">${esc(t("action.reset"))}</button>`
+    const button = this._isAdmin
+      ? `<button class="action" data-action="relearn"${this._busy ? " disabled" : ""}>${esc(t("action.relearn"))}</button>`
       : "";
-    return `<div class="footer"><span class="muted small">${esc(t("msg.config_hint"))}</span>${reset}</div>`;
+    return `<div class="footer"><span class="muted small">${esc(t("msg.config_hint"))}</span>${button}</div>`;
   }
 
   _yesNo(value) {

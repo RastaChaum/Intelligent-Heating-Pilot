@@ -279,6 +279,16 @@ export function detectionRange(period, now) {
 }
 
 /**
+ * Number of stored cycles the recorder no longer has the history of (#352): forgetting them
+ * is final. Null when it is unknown where that history starts.
+ */
+export function unrecordedCycles(cycles, historyStart) {
+  const start = toDate(historyStart);
+  if (!start) return null;
+  return cycles.filter((c) => toDate(c.start_time) < start).length;
+}
+
+/**
  * Rows comparing what each detection mode finds on the period (#351): the mode IHP learns
  * from is flagged, the cycles learning would not use are counted, and the arrivals of the
  * preheats driven while learning from each mode are attached (null when none was measured).

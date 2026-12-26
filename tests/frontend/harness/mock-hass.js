@@ -275,8 +275,17 @@ export function createMockHass({ language = "en", admin = true } = {}) {
   });
   const handlers = {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
-    "intelligent_heating_pilot/cycles": () => ({ retention_days: 30, cycles: model.cycles, summary: summary() }),
+    "intelligent_heating_pilot/cycles": () => ({
+      retention_days: 30,
+      cycles: model.cycles,
+      summary: summary(),
+      history_start: new Date(Date.now() - 2 * 86400000).toISOString(),
+    }),
     "intelligent_heating_pilot/slopes": () => model.slopes,
+    "intelligent_heating_pilot/cycles/relearn": (msg) => {
+      window.ihpRelearn = msg;
+      return { forgotten: msg.forget };
+    },
     "intelligent_heating_pilot/cycles/detect": (msg) => {
       const from = Date.parse(msg.start_time);
       const to = Date.parse(msg.end_time);

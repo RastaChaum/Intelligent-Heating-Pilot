@@ -47,6 +47,7 @@ Common sensors:
 - **Keep a Changelog format** (Added, Changed, Fixed, Removed sections)
 - **User language, not technical jargon** (e.g., "Fixed slow startup" not "Optimized recorder queries")
 - **Link to GitHub issues** where applicable
+- **One short entry per issue**: see the Changelog section of `docs/contributors/DEVELOPMENT_STANDARDS.md`
 - **No internal class names or module paths** in user-facing entries
 - **Date format**: YYYY-MM-DD, use release date when known
 - **Version format**: Semantic versioning (X.Y.Z)

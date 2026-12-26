@@ -51,6 +51,7 @@ from .domain.value_objects.cycle_detection_mode import (
     DEFAULT_LEARNING_DETECTION_MODE,
     CycleDetectionMode,
 )
+from .domain.value_objects.relearn_scope import RelearnScope
 from .infrastructure.adapters import (
     HAClimateCommander,
     HAClimateDataReader,
@@ -141,7 +142,7 @@ class HeatingApplication:
 
         # IHP enabled state
         self._ihp_enabled = device_config.ihp_enabled
-        # Serializes async_update and async_reset_learning: an update that
+        # Serializes async_update and async_relearn: an update that
         # read the learned data before a reset must not put the old LHS back
         # into the sensor caches after it.
         self._learning_lock = asyncio.Lock()
@@ -374,7 +375,7 @@ class HeatingApplication:
             device_id=self._device_id,
             detector=self._cycle_detector,
             store=HALearningModeStorage(self.hass, self._device_id),
-            relearn=lambda: self.async_reset_learning(keep_arrivals=True),
+            relearn=lambda: self.async_relearn(RelearnScope.CYCLES),
         )
         await self._learning_mode_choice.restore()
         heating_cycle_service = self._cycle_detector
@@ -574,7 +575,7 @@ class HeatingApplication:
         if self._event_bridge:
             self._event_bridge.setup_listeners()
 
-    async def async_initialize_cycle_extraction(self) -> None:
+    async def async_initialize_cycle_extraction(self, whole_history: bool = False) -> None:
         """Initialize cycle extraction and schedule 24h periodic refresh.
 
         This method MUST be called after EVENT_HOMEASSISTANT_STARTED to ensure
@@ -585,6 +586,9 @@ class HeatingApplication:
         - Performs initial extraction over retention window
         - Schedules 24h periodic refresh timer
         - Logs initialization with retention days
+
+        Args:
+            whole_history: Read every missing day at once rather than the most recent ones.
         """
         _LOGGER.debug("Entering async_initialize_cycle_extraction for device=%s", self._device_id)
 
@@ -623,7 +627,9 @@ class HeatingApplication:
             )
 
             # Trigger cache refresh: schedules 24h timer and extracts missing days asynchronously
-            await self._heating_cycle_manager.refresh_heating_cycle_cache()
+            await self._heating_cycle_manager.refresh_heating_cycle_cache(
+                whole_history=whole_history
+            )
 
             _LOGGER.info(
                 "Cycle extraction initialized: device=%s, retention=%d days (async)",
@@ -815,51 +821,55 @@ class HeatingApplication:
                 event_data,
             )
 
-    async def async_reset_learning(self, keep_arrivals: bool = False) -> None:
-        """Reset all learned data and refresh everything derived from it.
+    async def async_relearn(self, scope: RelearnScope) -> None:
+        """Learn again from the recorder history, after forgetting what the scope says.
 
-        A change of learning mode relearns too, but keeps the measured preheat arrivals
-        (``keep_arrivals``): they are what compares the modes (#351).
+        The one operation behind a learning reset, a change of learning mode (#351) and the
+        recovery of lost cycles (#352).
 
-        The orchestrator clears storage and the lifecycle managers' caches; the
-        sensor-facing caches held here must be dropped too, otherwise sensors
-        keep showing the old learned values until restart. They are refreshed
-        even when part of the reset failed, so sensors show what is really
-        stored; the error is then raised to the caller. Cycle extraction is then
-        relaunched so the learned data is rebuilt from history.
+        After a reset the sensor-facing caches held here must be dropped too, otherwise
+        sensors keep showing the old learned values until restart. They are refreshed
+        even when part of the reset failed, so sensors show what is really stored; the
+        error is then raised to the caller. The extraction runs in the background.
+
+        Args:
+            scope: What to forget first.
+
+        Raises:
+            LearningResetError: If some learned data could not be cleared.
         """
-        _LOGGER.debug("Entering HeatingApplication.async_reset_learning()")
+        _LOGGER.debug("Entering HeatingApplication.async_relearn(scope=%s)", scope.value)
         if self._orchestrator is None:
             return
 
         try:
             async with self._learning_lock:
-                try:
-                    await self._orchestrator.reset_all_learning_data(
-                        device_id=self._device_id, keep_arrivals=keep_arrivals
-                    )
-                finally:
-                    await self._refresh_after_reset()
+                await self._forget(self._orchestrator, scope)
         finally:
             # Outside the lock: the extraction runs in the background and its
-            # completion path must not wait on the reset.
-            await self._relaunch_extraction_after_reset()
+            # completion path must not wait on the reset. Also after a partial reset:
+            # only days no longer marked as explored are read.
+            await self.async_initialize_cycle_extraction(whole_history=True)
 
-        _LOGGER.info("[%s] Learning data reset, recalculation requested", self._device_id)
-        _LOGGER.debug("Exiting HeatingApplication.async_reset_learning()")
+        _LOGGER.info(
+            "[%s] Relearning from the recorder history (forgotten first: %s)",
+            self._device_id,
+            scope.value,
+        )
+        _LOGGER.debug("Exiting HeatingApplication.async_relearn()")
 
-    async def _relaunch_extraction_after_reset(self) -> None:
-        """Relearn from history right away instead of waiting for the next 24h refresh.
-
-        The reset cancelled any running extraction and forgot the explored days, so
-        without this the LHS and dead time stayed at their defaults for up to a day.
-        Also run after a partial reset: only days no longer marked as explored are
-        extracted, which can only bring the learned data back in line with history.
-        If the deferred startup extraction is still to come, it finds the same days
-        already being extracted and does not launch them again.
-        """
-        _LOGGER.info("[%s] Relaunching cycle extraction after learning reset", self._device_id)
-        await self.async_initialize_cycle_extraction()
+    async def _forget(self, orchestrator: HeatingOrchestrator, scope: RelearnScope) -> None:
+        """Forget what a relearning starts without, and refresh the sensors if it shows."""
+        if scope is RelearnScope.HISTORY:
+            if self._heating_cycle_manager is not None:
+                await self._heating_cycle_manager.forget_explored_history()
+            return
+        try:
+            await orchestrator.reset_all_learning_data(
+                device_id=self._device_id, keep_arrivals=scope is RelearnScope.CYCLES
+            )
+        finally:
+            await self._refresh_after_reset()
 
     async def _refresh_after_reset(self) -> None:
         """Reload sensor-facing caches from the managers and force a sensor refresh."""

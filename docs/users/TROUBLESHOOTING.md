@@ -581,6 +581,13 @@ A cycle during which the thermostat was shedding load (`power` preset) for longe
 
 Before 0.8.1, after a device was reloaded (**Apply** in its options, or a change in the central configuration), its learning sensors stopped changing until Home Assistant restarted. Update IHP, or restart Home Assistant after a reload.
 
+**Cause 5: an extraction failed (up to version 0.9.0)**
+
+Up to 0.9.0, an error while IHP read a day could lose the cycles of that day, and of the other days read with it, for good. IHP now retries these days by itself, but it cannot know which days were lost before the update.
+
+- **How to check:** the room heated on a given day, but the cycle list of the card shows no cycle for several days in a row.
+- **Solution:** while the recorder still has these days (10 days by default), choose [**Learn again from the history**](CARD.md#learning-again-from-the-history) at the bottom of the card (administrators). The older cycles are kept.
+
 ---
 
 ## 🐛 General Debugging

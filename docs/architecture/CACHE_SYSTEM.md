@@ -232,7 +232,7 @@ cycles = await get_cycles_for_target_time(device_id, target_time)
 
 ```python
 # Example: one day of cycles delivered by RecordingExtractionQueue
-# (startup / 24h refresh / on-demand extraction)
+# (startup / 24h refresh / re-extraction on request)
 await _on_cycles_extracted(cycles)
 
 # Cache write order:
@@ -249,6 +249,41 @@ await _on_cycles_extracted(cycles)
 Pruning in `refresh_heating_cycle_cache()` runs steps 2–7 on the remaining cycles; when
 nothing is pruned, only step 7 runs.
 `_persist_learned_dead_time()` is the only place a learned dead time is stored.
+
+### 5.3 Explored Days
+
+`explored_dates` is the single source of truth for what still needs extracting: an explored day
+is never extracted again. `RecordingExtractionQueue` therefore marks a day explored only in two
+cases (#352):
+
+| Outcome of the extraction | Day explored? |
+| --- | --- |
+| Cycles stored, or none found | Yes |
+| `MissingHistoryError`: the history lacks the data cycles are detected from (purged) | Yes, with a warning |
+| `HistoryFetchError`: the Recorder could not be read | No, retried by the daily refresh |
+| Any other extraction error | The days of the period are tried one by one; those that fail are not explored |
+| Cycles that could not be stored (step 1 above) | No, retried by the daily refresh |
+
+A failure of steps 3–7 does not matter here: the cycles are stored, and the next learning uses
+them. Today is never marked explored, although the daily refresh reads it.
+
+### 5.4 Relearning from the History
+
+A learning reset, a change of learning mode and the recovery of lost cycles are one operation,
+`HeatingApplication.async_relearn(scope)`: forget, then read every missing day within the
+retention at once. `RelearnScope` says what is forgotten:
+
+| Scope | Asked by | Forgotten |
+| --- | --- | --- |
+| `HISTORY` | the card | `explored_dates` only |
+| `CYCLES` | a change of learning mode | cycles, slopes, dead time, `explored_dates` |
+| `EVERYTHING` | the card with *Also forget the rest*, `reset_learning` | the same, and the measured arrivals |
+
+Every extraction (startup, daily refresh, backfill, relearning) stores its cycles the same way,
+through `reconcile_cycles()`: a stored cycle is replaced only if its whole history was read again.
+It is kept if the recorder purged part of it, or if it runs over the edge of the period read. The
+Recorder keeps no heating state beyond its own retention, so a removed cycle could not be rebuilt.
+A period where no cycle is found removes none.
 
 ---
 

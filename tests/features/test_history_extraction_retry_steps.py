@@ -1,4 +1,4 @@
-"""pytest-bdd step definitions for history extraction retry scenarios (#187).
+"""pytest-bdd step definitions for history extraction retry scenarios (#187, #352).
 
 Runs the real RecordingExtractionQueue and HeatingCycleService against a fake
 history adapter, and observes which periods end up marked as explored.
@@ -7,7 +7,7 @@ history adapter, and observes which periods end up marked as explored.
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,6 +30,7 @@ scenarios("history_extraction_retry.feature")
 
 PERIOD_START = date(2026, 10, 1)
 PERIOD_END = date(2026, 10, 7)
+THIRD_DAY = date(2026, 10, 3)
 
 
 @pytest.fixture
@@ -47,6 +48,8 @@ def period_to_extract(retry_context: dict) -> None:
         retry_context["explored"].append((start, end))
 
     async def learn(cycles: list) -> None:
+        if retry_context.get("storage_fails"):
+            raise OSError("No space left on device")
         retry_context["learned"].extend(cycles)
 
     retry_context["queue"] = RecordingExtractionQueue(
@@ -84,6 +87,36 @@ def shutdown_during_read(retry_context: dict) -> None:
     )
 
 
+@given("the room was heated during that period")
+def room_was_heated(retry_context: dict) -> None:
+    """GIVEN: a readable history whose extraction finds a cycle."""
+    retry_context["adapter"].fetch_all_historical_data = AsyncMock(
+        return_value=HistoricalDataSet(data={})
+    )
+    retry_context["queue"]._heating_cycle_service = Mock(
+        extract_heating_cycles=AsyncMock(return_value=[Mock()])
+    )
+
+
+@given("the heating cycles cannot be saved")
+def storage_fails(retry_context: dict) -> None:
+    """GIVEN: storing the extracted cycles fails, as on a full disk."""
+    retry_context["storage_fails"] = True
+
+
+@given("the third day of that period cannot be processed")
+def third_day_fails(retry_context: dict) -> None:
+    """GIVEN: extraction fails on any span holding the third day."""
+
+    async def extract(start_time: datetime, end_time: datetime, **_: object) -> list:
+        if start_time.date() <= THIRD_DAY <= end_time.date():
+            raise RuntimeError("unexpected reading")
+        return []
+
+    room_was_heated(retry_context)
+    retry_context["queue"]._heating_cycle_service = Mock(extract_heating_cycles=extract)
+
+
 @when("IHP extracts the period")
 def extract_period(retry_context: dict) -> None:
     """WHEN: the extraction queue runs over the period."""
@@ -110,6 +143,13 @@ def period_not_explored(retry_context: dict) -> None:
 def period_explored(retry_context: dict) -> None:
     """THEN: the period is never queried again."""
     assert retry_context["explored"] == [(PERIOD_START, PERIOD_END)]
+
+
+@then("every day but the third is marked as explored")
+def other_days_explored(retry_context: dict) -> None:
+    """THEN: only the failing day is left to retry."""
+    days = [PERIOD_START + timedelta(days=offset) for offset in range(7)]
+    assert retry_context["explored"] == [(day, day) for day in days if day != THIRD_DAY]
 
 
 @then("no heating cycles are learned from it")

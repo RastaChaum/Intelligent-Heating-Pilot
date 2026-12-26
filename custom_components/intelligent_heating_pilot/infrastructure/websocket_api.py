@@ -23,13 +23,16 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from ..application.use_cases.update_cache_data_use_case import LearningResetError
 from ..const import DOMAIN
 from ..domain.services.cycle_exclusion_policy import exclusion_key
 from ..domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ..domain.value_objects.preheat_record import PreheatRecord
+from ..domain.value_objects.relearn_scope import RelearnScope
 from .adapters.central_entry import is_central_entry
+from .recorder_queue import oldest_recorded_time
 
 if TYPE_CHECKING:
     from ..application.use_cases import (
@@ -80,6 +83,12 @@ SET_LEARNING_MODE_SCHEMA: dict[Any, Any] = {
     vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
 }
 
+RELEARN_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/relearn",
+    vol.Required(ENTRY_ID): str,
+    vol.Optional("forget", default=False): bool,
+}
+
 
 def _entry_schema(command: str) -> dict[Any, Any]:
     """Schema of a command that targets one IHP device."""
@@ -102,6 +111,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
         ws_set_learning_mode,
+        ws_relearn,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -183,7 +193,14 @@ async def ws_get_cycles(
     """Return every stored cycle of an instance with its learning verdict."""
     assert coordinator.learning_insights is not None  # checked by _with_coordinator
     insight = await coordinator.learning_insights.get_cycles()
-    connection.send_result(msg["id"], serialize_cycles(insight))
+    history_start = oldest_recorded_time(hass)
+    connection.send_result(
+        msg["id"],
+        {
+            **serialize_cycles(insight),
+            "history_start": history_start.isoformat() if history_start else None,
+        },
+    )
 
 
 @websocket_api.websocket_command(_entry_schema("slopes"))
@@ -308,6 +325,26 @@ async def ws_set_learning_mode(
     connection.send_result(
         msg["id"], {"changed": changed, "learning_mode": coordinator.learning_mode.value}
     )
+
+
+@websocket_api.websocket_command(RELEARN_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_coordinator
+async def ws_relearn(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: HeatingApplication,
+) -> None:
+    """Learn again from the recorder, keeping or forgetting what it no longer has (#352)."""
+    scope = RelearnScope.EVERYTHING if msg["forget"] else RelearnScope.HISTORY
+    try:
+        await coordinator.async_relearn(scope)
+    except LearningResetError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+        return
+    connection.send_result(msg["id"], {"forgotten": msg["forget"]})
 
 
 # ---------------------------------------------------------------------------

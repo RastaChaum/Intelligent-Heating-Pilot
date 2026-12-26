@@ -40,6 +40,7 @@ import {
   shiftAnchor,
   timelineReadout,
   timelineWindow,
+  unrecordedCycles,
   valueAt,
   withCurrentAnticipation,
 } from "../../custom_components/intelligent_heating_pilot/frontend/ihp-data.js";
@@ -460,4 +461,12 @@ test("the comparison flags the mode learned from and counts the unused cycles (#
     { rise_fit: { preheats_count: 3 } },
   );
   assert.deepEqual(withArrivals.map((r) => r.arrivals), [{ preheats_count: 3 }, null]);
+});
+
+test("cycles older than the recorder history are counted, if its start is known", () => {
+  const cycles = ["2026-12-01T05:00:00Z", "2026-12-16T03:59:00Z", "2026-12-16T04:00:00Z"].map((start_time) => ({ start_time }));
+
+  assert.equal(unrecordedCycles(cycles, "2026-12-16T04:00:00+00:00"), 2);
+  assert.equal(unrecordedCycles(cycles, "2026-11-01T00:00:00+00:00"), 0);
+  assert.equal(unrecordedCycles(cycles, null), null);
 });

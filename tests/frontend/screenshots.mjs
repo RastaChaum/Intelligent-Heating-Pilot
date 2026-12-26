@@ -136,6 +136,29 @@ try {
   expect(days === 1, `phone: the timeline shows ${days} days by default`);
   await checkBrowser.close();
 }
+// Learning again from the history, keeping or forgetting the older cycles (#352)
+{
+  const checkBrowser = await chromium.launch();
+  const expect = (ok, message) => ok || problems.push(message);
+  const page = await checkBrowser.newPage({ viewport: { width: 414, height: 800 }, deviceScaleFactor: 2 });
+  page.on("pageerror", (err) => problems.push(`relearn: ${err.message}`));
+  await page.goto(`${base}?lang=fr&width=390`);
+  await page.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector('[data-action="relearn"]'));
+  for (const forget of [false, true]) {
+    await page.evaluate(() => { window.ihpRelearn = null; });
+    await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="relearn"]').click());
+    const text = await page.evaluate(() => window.ihpCard.shadowRoot.getElementById("confirm").innerText);
+    expect(/perdus définitivement/.test(text), `relearn: the loss is not announced (${text})`);
+    if (forget) await page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#confirm [name=forget]").click());
+    if (forget && process.env.IHP_RELEARN_SHOT) await page.screenshot({ path: process.env.IHP_RELEARN_SHOT });
+    await page.evaluate(() => window.ihpCard.shadowRoot.querySelector('[data-action="confirm-relearn"]').click());
+    await page.waitForFunction(() => window.ihpRelearn && !window.ihpCard._busy, null, { timeout: 5000 })
+      .catch(() => problems.push("relearn: no request sent"));
+    const sent = await page.evaluate(() => window.ihpRelearn?.forget);
+    expect(sent === forget, `relearn: asked to forget ${forget}, sent ${sent}`);
+  }
+  await checkBrowser.close();
+}
 // Switching the cycle list to a detection mode run live, and comparing the modes (#351)
 {
   const checkBrowser = await chromium.launch();

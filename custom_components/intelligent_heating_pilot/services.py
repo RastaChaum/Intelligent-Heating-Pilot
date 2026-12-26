@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .application.use_cases import LearningResetError
 from .const import DOMAIN, SERVICE_CALCULATE_ANTICIPATED_START_TIME
+from .domain.value_objects.relearn_scope import RelearnScope
 from .heating_application import HeatingApplication
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,7 +108,7 @@ async def _async_handle_reset_learning(hass: HomeAssistant, call: ServiceCall) -
     if coordinator._orchestrator is None:
         raise ServiceValidationError("IHP is not initialized yet for this device.")
     try:
-        await coordinator.async_reset_learning()
+        await coordinator.async_relearn(RelearnScope.EVERYTHING)
     except LearningResetError as err:
         raise HomeAssistantError(
             f"Learning reset incomplete for device {coordinator.get_device_id()}: {err}"

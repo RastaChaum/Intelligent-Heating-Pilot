@@ -6,10 +6,10 @@ learning runs on in-memory storage.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -19,6 +19,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.intelligent_heating_pilot.application.use_cases import (
     CompareCycleDetectionUseCase,
+    LearningResetError,
 )
 from custom_components.intelligent_heating_pilot.const import (
     CONF_CLIMATE_ENTITY,
@@ -43,6 +44,9 @@ from custom_components.intelligent_heating_pilot.domain.value_objects.cycle_dete
 )
 from custom_components.intelligent_heating_pilot.domain.value_objects.historical_data import (
     HistoricalDataSet,
+)
+from custom_components.intelligent_heating_pilot.domain.value_objects.relearn_scope import (
+    RelearnScope,
 )
 from custom_components.intelligent_heating_pilot.heating_application import HeatingApplication
 from custom_components.intelligent_heating_pilot.infrastructure.websocket_api import (
@@ -514,3 +518,71 @@ async def test_preheats_give_the_confidence_of_each_learning_mode(
     assert by_mode["rise_fit"]["preheats_count"] == 1
     assert by_mode["rise_fit"]["median_error_minutes"] == 3.0
     assert result["outcomes"][0]["learning_mode"] == "rise_fit"
+
+
+RELEARN = {"type": f"{DOMAIN}/cycles/relearn", "entry_id": DEVICE_ID}
+
+
+@pytest.fixture
+def relearn(hass: HomeAssistant, stack: LearningStack) -> Iterator[AsyncMock]:
+    """The relearning of the loaded device, recorded rather than run."""
+    with patch.object(hass.data[DOMAIN][DEVICE_ID], "async_relearn", AsyncMock()) as mock:
+        yield mock
+
+
+@pytest.mark.parametrize(
+    ("options", "scope"),
+    [
+        ({}, RelearnScope.HISTORY),
+        ({"forget": False}, RelearnScope.HISTORY),
+        ({"forget": True}, RelearnScope.EVERYTHING),
+    ],
+)
+async def test_an_administrator_relearns_from_the_history(
+    relearn: AsyncMock, hass_ws_client: Any, options: dict[str, bool], scope: RelearnScope
+) -> None:
+    """Nothing the recorder no longer has is forgotten unless asked (#352)."""
+    client = await hass_ws_client()
+
+    response = await _call(client, **RELEARN, **options)
+
+    relearn.assert_awaited_once_with(scope)
+    assert response["result"] == {"forgotten": scope is RelearnScope.EVERYTHING}
+
+
+async def test_an_incomplete_reset_is_reported(relearn: AsyncMock, hass_ws_client: Any) -> None:
+    relearn.side_effect = LearningResetError(["LHS"])
+    client = await hass_ws_client()
+
+    response = await _call(client, **RELEARN, forget=True)
+
+    assert response["error"]["code"] == "home_assistant_error"
+
+
+async def test_only_an_administrator_relearns(
+    hass: HomeAssistant, relearn: AsyncMock, hass_ws_client: Any, hass_read_only_access_token: str
+) -> None:
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    response = await _call(client, **RELEARN)
+
+    assert response["error"]["code"] == "unauthorized"
+    relearn.assert_not_awaited()
+
+
+@pytest.mark.parametrize("oldest", [datetime(2026, 11, 10, 4, 12, tzinfo=UTC), None])
+async def test_the_cycles_come_with_the_start_of_the_recorder_history(
+    stack: LearningStack, hass_ws_client: Any, oldest: datetime | None
+) -> None:
+    """The card warns that the cycles before it cannot be learned again."""
+    client = await hass_ws_client()
+
+    with patch(
+        "custom_components.intelligent_heating_pilot.infrastructure.websocket_api."
+        "oldest_recorded_time",
+        return_value=oldest,
+    ):
+        response = await _call(client, type=f"{DOMAIN}/cycles", entry_id=DEVICE_ID)
+
+    expected = oldest.isoformat() if oldest else None
+    assert response["result"]["history_start"] == expected
