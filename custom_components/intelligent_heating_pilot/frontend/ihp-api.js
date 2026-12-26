@@ -1,5 +1,5 @@
-// Calls of the IHP card to Home Assistant (#329): the IHP WebSocket API, the recorder
-// history and the reset learning service.
+// Calls of the IHP card to Home Assistant (#329): the IHP WebSocket API and
+// the recorder history.
 
 const PREFIX = "intelligent_heating_pilot";
 
@@ -26,16 +26,11 @@ export const excludeOutdatedCycles = (hass, entryId) =>
   hass.callWS({ type: `${PREFIX}/cycles/exclude_outdated`, entry_id: entryId });
 
 /**
- * Read finished days again from the recorder and store the cycles that were missing (#352;
- * administrators). Days are "YYYY-MM-DD", both included.
+ * Learn again from the recorder history (#352; administrators). The cycles older than that
+ * history are kept, unless `forget` drops everything learned first.
  */
-export const reextractCycles = (hass, entryId, startDate, endDate) =>
-  hass.callWS({
-    type: `${PREFIX}/cycles/reextract`,
-    entry_id: entryId,
-    start_date: startDate,
-    end_date: endDate,
-  });
+export const relearn = (hass, entryId, forget) =>
+  hass.callWS({ type: `${PREFIX}/cycles/relearn`, entry_id: entryId, forget });
 
 /**
  * Cycles one detection mode finds on a period, read live from the recorder, and what every
@@ -53,9 +48,6 @@ export const detectCycles = (hass, entryId, start, end, mode) =>
 /** Learn from another cycle detection mode, from the recorder history (#351; administrators). */
 export const setLearningMode = (hass, entryId, mode) =>
   hass.callWS({ type: `${PREFIX}/cycles/set_learning_mode`, entry_id: entryId, mode });
-
-export const resetLearning = (hass, entityId) =>
-  hass.callService(PREFIX, "reset_learning", { entity_id: entityId });
 
 /** States of some entities between two moments, attributes included. */
 export const fetchHistory = (hass, entityIds, start, end) =>

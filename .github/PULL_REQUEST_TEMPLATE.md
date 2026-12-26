@@ -67,7 +67,7 @@ Fixes #(issue number)
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] New and existing unit tests pass locally with my changes
 - [ ] Any dependent changes have been merged and published
-- [ ] I have updated CHANGELOG.md in the `[Unreleased]` section
+- [ ] CHANGELOG.md `[Unreleased]`: one short entry for the issue (rewritten if it already exists)
 - [ ] Domain layer has NO `homeassistant.*` imports (if applicable)
 - [ ] All external interactions use ABCs/interfaces (if applicable)
 - [ ] Value objects are immutable with `@dataclass(frozen=True)` (if applicable)

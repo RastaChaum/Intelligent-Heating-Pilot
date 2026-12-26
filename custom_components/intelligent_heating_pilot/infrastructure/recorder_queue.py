@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -102,3 +103,21 @@ def get_extraction_semaphore(hass: HomeAssistant) -> asyncio.Semaphore:
         )
 
     return domain_data[EXTRACTION_SEMAPHORE_KEY]  # type: ignore[no-any-return]
+
+
+def oldest_recorded_time(hass: HomeAssistant) -> datetime | None:
+    """Return when the recorder history starts, or None if it is unknown.
+
+    Older heating cycles exist only in the IHP storage: once forgotten, nothing can bring
+    them back.
+
+    Args:
+        hass: Home Assistant instance
+    """
+    from homeassistant.components.recorder import get_instance
+
+    try:
+        oldest = get_instance(hass).states_manager.oldest_ts
+    except KeyError:  # the recorder is not loaded
+        return None
+    return datetime.fromtimestamp(oldest, UTC) if oldest is not None else None

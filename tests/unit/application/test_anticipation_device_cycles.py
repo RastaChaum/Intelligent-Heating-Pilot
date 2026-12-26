@@ -78,7 +78,9 @@ class _KeyedCycleStorage:
             retention_days=30,
         )
 
-    async def append_cycles(self, device_id: str, cycles: list[HeatingCycle], *_args) -> None:
+    async def append_cycles(
+        self, device_id: str, cycles: list[HeatingCycle], *_args, replaced: object = ()
+    ) -> None:
         self.data.setdefault(device_id, []).extend(cycles)
 
 

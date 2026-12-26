@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from datetime import date, datetime
 
 from ..value_objects.heating import HeatingCycle
@@ -39,6 +40,7 @@ class IHeatingCycleStorage(ABC):
         new_cycles: list[HeatingCycle],
         search_end_time: datetime,
         retention_days: int | None = None,
+        replaced: Collection[HeatingCycle] = (),
     ) -> None:
         """Append new cycles to the cache and update search timestamp.
 
@@ -51,6 +53,7 @@ class IHeatingCycleStorage(ABC):
             new_cycles: List of new cycles to append
             search_end_time: Timestamp marking the end of this search period
             retention_days: Optional retention days to store with cache metadata
+            replaced: Stored cycles to remove in the same save
         """
         pass
 
@@ -115,14 +118,13 @@ class IHeatingCycleStorage(ABC):
         pass
 
     @abstractmethod
-    async def forget_explored_dates(self, device_id: str, dates: set[date]) -> None:
-        """Mark days as not explored, so they are extracted again.
+    async def forget_explored_dates(self, device_id: str) -> None:
+        """Mark every day as not explored, so the history is extracted again.
 
-        Their stored cycles are kept: the Recorder may have purged these days since.
+        The stored cycles are kept: the Recorder may have purged their days since.
 
         Args:
             device_id: The device identifier
-            dates: Days to extract again; those not explored are ignored
         """
         pass
 

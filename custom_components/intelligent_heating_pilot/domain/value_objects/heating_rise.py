@@ -22,7 +22,6 @@ class RiseEnd(Enum):
     SETPOINT_LOWERED = "setpoint_lowered"
     MODE_OFF = "mode_off"
     LOAD_SHEDDING = "load_shedding"
-    FOREIGN_HEAT = "foreign_heat"
     HORIZON = "horizon"
     DATA_END = "data_end"
 

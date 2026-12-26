@@ -1,9 +1,8 @@
-"""Tests of explored days and of their re-extraction on request (#352)."""
+"""Tests of explored days and of relearning from the recorder history (#352)."""
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,13 +10,20 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from custom_components.intelligent_heating_pilot.application.heating_cycle_lifecycle_manager import (
-    MAX_REEXTRACTED_DAYS,
     HeatingCycleLifecycleManager,
 )
 from custom_components.intelligent_heating_pilot.domain.interfaces.device_config_reader_interface import (
     DeviceConfig,
 )
+from custom_components.intelligent_heating_pilot.domain.interfaces.heating_cycle_service_interface import (
+    MissingHistoryError,
+)
 from custom_components.intelligent_heating_pilot.domain.value_objects.heating import HeatingCycle
+from custom_components.intelligent_heating_pilot.domain.value_objects.historical_data import (
+    HistoricalDataKey,
+    HistoricalDataSet,
+    HistoricalMeasurement,
+)
 from custom_components.intelligent_heating_pilot.infrastructure.adapters.heating_cycle_storage import (
     HAHeatingCycleStorage,
 )
@@ -27,6 +33,10 @@ RETENTION_DAYS = 30
 STORE = (
     "custom_components.intelligent_heating_pilot.infrastructure.adapters."
     "heating_cycle_storage.HeatingCycleStore"
+)
+QUEUE_YIELD = (
+    "custom_components.intelligent_heating_pilot.infrastructure.adapters."
+    "recording_extraction_queue.QUEUE_YIELD_SECONDS"
 )
 
 
@@ -147,142 +157,129 @@ class TestExploredDays:
         assert len(await _cycles(storage)) == 1
 
 
-class TestReextractDays:
-    @pytest.mark.asyncio
-    async def test_the_lost_cycles_of_explored_days_are_recovered(
-        self,
-        manager: HeatingCycleLifecycleManager,
-        storage: HAHeatingCycleStorage,
-        detector: Mock,
-        today: date,
-    ) -> None:
-        days = [today - timedelta(days=offset) for offset in (4, 3, 2)]
-        before = _cycle(today - timedelta(days=5))
-        await _store(storage, [before], [today - timedelta(days=5), *days])
-        detector.extract_heating_cycles.return_value = [_cycle(d) for d in days[1:]]
+class _Recorder:
+    """History adapter of a recorder that purged everything before a moment."""
 
-        report = await manager.reextract_days(days[0], days[-1])
+    def __init__(self, oldest: datetime) -> None:
+        self.oldest = oldest
 
-        assert (report.cycles_found, report.cycles_added, report.failed_days) == (2, 2, ())
-        assert [c.start_time.date() for c in await _cycles(storage)] == [
-            before.start_time.date(),
-            *days[1:],
-        ]
-        assert await _explored(storage) == {today - timedelta(days=5), *days}
+    async def fetch_all_historical_data(
+        self, entity_id: str, start_time: datetime, end_time: datetime
+    ) -> HistoricalDataSet:
+        first = max(start_time, self.oldest)
+        if first > end_time:
+            return HistoricalDataSet(data={})
+        return HistoricalDataSet(
+            data={
+                key: [HistoricalMeasurement(first, value, {}, entity_id)]
+                for key, value in (
+                    (HistoricalDataKey.INDOOR_TEMP, 18.0),
+                    (HistoricalDataKey.TARGET_TEMP, 20.0),
+                    (HistoricalDataKey.HEATING_STATE, "off"),
+                )
+            }
+        )
 
-    @pytest.mark.asyncio
-    async def test_a_stored_cycle_wins_over_one_found_again(
-        self,
-        manager: HeatingCycleLifecycleManager,
-        storage: HAHeatingCycleStorage,
-        detector: Mock,
-        today: date,
-    ) -> None:
-        """Read alone, a day starts with the tail of the cycle that ran over midnight."""
-        day = today - timedelta(days=2)
-        overnight = _cycle(day - timedelta(days=1), hour=23, hours=3)
-        morning = _cycle(day, hour=6)
-        await _store(storage, [overnight, morning], [day])
-        detector.extract_heating_cycles.return_value = [
-            _cycle(day, hour=0),
-            _cycle(day, hour=6),
-            _cycle(day, hour=17),
-        ]
 
-        report = await manager.reextract_days(day, day)
+class TestRelearnFromHistory:
+    """Every day is read again; only a cycle whose history still exists is replaced."""
 
-        assert (report.cycles_found, report.cycles_added) == (3, 1)
-        assert [c.start_time.hour for c in await _cycles(storage)] == [23, 6, 17]
+    @pytest.fixture(autouse=True)
+    def _no_pause(self) -> Iterator[None]:
+        with patch(QUEUE_YIELD, 0):
+            yield
 
-    @pytest.mark.asyncio
-    async def test_a_day_that_fails_is_reported_and_left_to_the_next_refresh(
-        self,
-        manager: HeatingCycleLifecycleManager,
-        storage: HAHeatingCycleStorage,
-        detector: Mock,
-        today: date,
-    ) -> None:
-        good, bad = today - timedelta(days=3), today - timedelta(days=2)
-        kept = _cycle(bad)
-        await _store(storage, [kept], [good, bad])
+    @pytest.fixture
+    def recorder(self, manager: HeatingCycleLifecycleManager, today: date) -> _Recorder:
+        """The recorder has ten days, the oldest one from noon."""
+        recorder = _Recorder(datetime.combine(today - timedelta(days=10), time(12), tzinfo=UTC))
+        manager._historical_adapters = [recorder]
+        return recorder
 
-        async def extract(start_time: datetime, end_time: datetime, **_: Any) -> list:
-            if start_time.date() <= bad <= end_time.date():
-                raise RuntimeError("unexpected reading")
-            return []
+    @staticmethod
+    def _finds(detector: Mock, cycles: list[HeatingCycle]) -> None:
+        async def extract(
+            history_data_set: HistoricalDataSet,
+            start_time: datetime,
+            end_time: datetime,
+            **_: Any,
+        ) -> list[HeatingCycle]:
+            if not history_data_set.data:
+                raise MissingHistoryError("purged")
+            return [c for c in cycles if start_time <= c.start_time <= end_time]
 
         detector.extract_heating_cycles.side_effect = extract
 
-        report = await manager.reextract_days(good, bad)
-
-        assert report.failed_days == (bad,)
-        assert await _explored(storage) == {good}
-        assert len(await _cycles(storage)) == 1
-
-    @pytest.mark.asyncio
-    async def test_a_learning_reset_interrupts_it(
-        self, manager: HeatingCycleLifecycleManager, detector: Mock, today: date
-    ) -> None:
-        """Otherwise it would store cycles right after the reset cleared them."""
-        started = asyncio.Event()
-
-        async def hang(**_: Any) -> list:
-            started.set()
-            await asyncio.Event().wait()
-            return []
-
-        detector.extract_heating_cycles.side_effect = hang
-        day = today - timedelta(days=1)
-        request = asyncio.create_task(manager.reextract_days(day, day))
-        await started.wait()
-
-        async with manager.pause_learning():
-            pass
-
-        with pytest.raises(RuntimeError, match="interrupted"):
-            await request
+    @staticmethod
+    async def _relearn(manager: HeatingCycleLifecycleManager) -> None:
+        await manager.forget_explored_history()
+        await manager.refresh_heating_cycle_cache(whole_history=True)
+        await manager._extraction_task
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("first", "last", "message"),
-        [
-            (1, 2, "must not be after"),
-            (1, 0, "Only finished days"),
-            (MAX_REEXTRACTED_DAYS + 1, 1, "At most 14 days"),
-            (RETENTION_DAYS + 1, RETENTION_DAYS, "Cycles are kept 30 days"),
-        ],
-    )
-    async def test_periods_that_cannot_be_read_again(
+    async def test_lost_cycles_come_back_and_older_ones_are_kept(
         self,
         manager: HeatingCycleLifecycleManager,
+        storage: HAHeatingCycleStorage,
+        recorder: _Recorder,
         detector: Mock,
         today: date,
-        first: int,
-        last: int,
-        message: str,
     ) -> None:
-        with pytest.raises(ValueError, match=message):
-            await manager.reextract_days(
-                today - timedelta(days=first), today - timedelta(days=last)
-            )
-        detector.extract_heating_cycles.assert_not_awaited()
+        purged, half_purged, lost = (_cycle(today - timedelta(days=d)) for d in (20, 10, 5))
+        every_day = [today - timedelta(days=d) for d in range(1, RETENTION_DAYS + 1)]
+        await _store(storage, [purged, half_purged], every_day)
+        self._finds(detector, [lost])
+
+        await self._relearn(manager)
+
+        assert [c.start_time for c in await _cycles(storage)] == [
+            c.start_time for c in (purged, half_purged, lost)
+        ]
+        assert await _explored(storage) >= set(every_day)
 
     @pytest.mark.asyncio
-    async def test_the_longest_period_is_accepted(
-        self, manager: HeatingCycleLifecycleManager, storage: HAHeatingCycleStorage, today: date
+    async def test_a_cycle_whose_history_was_read_again_is_replaced(
+        self,
+        manager: HeatingCycleLifecycleManager,
+        storage: HAHeatingCycleStorage,
+        recorder: _Recorder,
+        detector: Mock,
+        today: date,
     ) -> None:
-        await manager.reextract_days(
-            today - timedelta(days=MAX_REEXTRACTED_DAYS), today - timedelta(days=1)
-        )
+        day = today - timedelta(days=3)
+        await _store(storage, [_cycle(day, hour=7, hours=1)], [day])
+        self._finds(detector, [_cycle(day, hour=8, hours=3)])
 
-        assert len(await _explored(storage)) == MAX_REEXTRACTED_DAYS
+        await self._relearn(manager)
+
+        assert [(c.start_time.hour, c.end_time.hour) for c in await _cycles(storage)] == [(8, 11)]
 
     @pytest.mark.asyncio
-    async def test_it_needs_a_storage(
-        self, manager: HeatingCycleLifecycleManager, today: date
+    async def test_a_failure_removes_no_cycle_and_is_retried(
+        self,
+        manager: HeatingCycleLifecycleManager,
+        storage: HAHeatingCycleStorage,
+        recorder: _Recorder,
+        detector: Mock,
+        today: date,
     ) -> None:
-        manager._heating_cycle_storage = None
-        day = today - timedelta(days=1)
+        day = today - timedelta(days=3)
+        await _store(storage, [_cycle(day)], [day])
+        detector.extract_heating_cycles.side_effect = RuntimeError("unexpected reading")
 
-        with pytest.raises(RuntimeError, match="not stored"):
-            await manager.reextract_days(day, day)
+        await self._relearn(manager)
+
+        assert len(await _cycles(storage)) == 1
+        assert day not in await _explored(storage)
+
+    @pytest.mark.asyncio
+    async def test_the_deferred_startup_extraction_does_not_interrupt_it(
+        self, manager: HeatingCycleLifecycleManager, recorder: _Recorder, detector: Mock
+    ) -> None:
+        await manager.refresh_heating_cycle_cache(whole_history=True)
+        relearning = manager._extraction_task
+
+        await manager.refresh_heating_cycle_cache()
+
+        assert manager._extraction_task is relearning
+        await relearning

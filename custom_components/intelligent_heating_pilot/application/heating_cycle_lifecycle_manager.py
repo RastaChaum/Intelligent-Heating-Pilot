@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -13,13 +13,12 @@ from typing import TYPE_CHECKING
 from ..domain.interfaces.device_config_reader_interface import DeviceConfig
 from ..domain.interfaces.heating_cycle_service_interface import IHeatingCycleService
 from ..domain.services.cycle_exclusion_policy import apply_exclusions, exclusion_key
+from ..domain.services.cycle_reconciliation import HistoryCoverage, reconcile_cycles
 from ..domain.services.extraction_date_range_calculator import ExtractionDateRangeCalculator
 from ..domain.services.history_reading import read_period_history
 from ..domain.services.learning_cycle_filter import filter_learnable_cycles
-from ..domain.services.stored_cycle_overlap import cycles_not_stored
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.historical_data import HistoricalDataSet
-from ..domain.value_objects.reextraction_report import ReextractionReport
 from ..infrastructure.adapters.recording_extraction_queue import RecordingExtractionQueue
 
 if TYPE_CHECKING:
@@ -41,10 +40,6 @@ try:
     from homeassistant.util import dt as dt_util
 except ImportError:
     dt_util = None  # type: ignore[assignment]  # optional import: tests run without HA
-
-
-# Longest period read again in one request, as for the comparison of detection modes
-MAX_REEXTRACTED_DAYS = 14
 
 
 def _days_between(start_date: date, end_date: date) -> set[date]:
@@ -147,7 +142,7 @@ class HeatingCycleLifecycleManager:
         # the device unloads, so none of them interleaves with another.
         self._relearn_lock = asyncio.Lock()
 
-    async def refresh_heating_cycle_cache(self) -> None:
+    async def refresh_heating_cycle_cache(self, whole_history: bool = False) -> None:
         """Refresh the heating cycle cache and schedule the next 24h timer.
 
         This is the single lifecycle entry point for both initial startup and
@@ -163,8 +158,10 @@ class HeatingCycleLifecycleManager:
 
         Cycles are delivered asynchronously via the _on_cycles_extracted() callback.
 
-        Returns:
-            None
+        Args:
+            whole_history: Read every missing day within the retention at once, for a
+                relearning the user asked for. By default only the most recent days are,
+                so that all devices starting together do not overwhelm the Recorder.
         """
         _LOGGER.debug("Entering HeatingCycleLifecycleManager.refresh_heating_cycle_cache")
         _LOGGER.info(
@@ -191,6 +188,8 @@ class HeatingCycleLifecycleManager:
         # Step 2: Calculate startup window (most recent task_range_days only).
         # Backfill of older periods happens progressively via trigger_24h_refresh().
         start_date, end_date = self._calculate_startup_window()
+        if whole_history:
+            start_date = min(start_date, self._retention_start())
         _LOGGER.debug("Extraction window: %s to %s", start_date, end_date)
 
         # Step 3: Prune cycles outside the retention window from persistent storage.
@@ -271,6 +270,16 @@ class HeatingCycleLifecycleManager:
         async with self._relearn_lock:
             await self.cancel_extraction()
             yield
+
+    async def forget_explored_history(self) -> None:
+        """Have the next refresh read the whole history again, keeping the stored cycles.
+
+        Each stored cycle stays until its own history is read again (#352).
+        """
+        if self._heating_cycle_storage is None:
+            return
+        async with self.pause_learning():
+            await self._heating_cycle_storage.forget_explored_dates(self._device_config.device_id)
 
     async def on_retention_change(self, new_retention_days: int) -> None:
         """Handle retention configuration changes.
@@ -547,34 +556,35 @@ class HeatingCycleLifecycleManager:
 
         _LOGGER.debug("Exiting HeatingCycleLifecycleManager._launch_extraction_queue")
 
-    def _create_extraction_queue(
-        self, on_cycles_extracted: Callable[[list[HeatingCycle]], Awaitable[None]] | None = None
-    ) -> RecordingExtractionQueue:
-        """Create an extraction queue of this device.
+    def _create_extraction_queue(self) -> RecordingExtractionQueue:
+        """Create an extraction queue of this device, whose cycles are stored and learned."""
 
-        Args:
-            on_cycles_extracted: Receives the cycles; they are stored and learned from
-                by default.
-        """
-        return RecordingExtractionQueue(
+        async def learn(cycles: list[HeatingCycle]) -> None:
+            await self._on_cycles_extracted(cycles, queue.coverage)
+
+        queue = RecordingExtractionQueue(
             device_id=self._device_config.device_id,
             entity_id=self._device_config.climate_entity_id,
             historical_adapters=self._historical_adapters,
             heating_cycle_service=self._heating_cycle_service,
-            on_cycles_extracted=on_cycles_extracted or self._on_cycles_extracted,
+            on_cycles_extracted=learn,
             on_period_explored=self._on_period_explored,
             task_range_days=self._device_config.task_range_days,
             extraction_semaphore=self._extraction_semaphore,
             device_name=self._device_name,
         )
+        return queue
 
-    async def _on_cycles_extracted(self, cycles: list[HeatingCycle]) -> None:
+    async def _on_cycles_extracted(
+        self, cycles: list[HeatingCycle], coverage: HistoryCoverage | None = None
+    ) -> None:
         """Callback invoked by extraction queue after each day's extraction completes.
 
         Performs a synchronous cache update then triggers LHS recalculation cascade.
 
         Args:
-            cycles: List of HeatingCycle objects extracted for one day
+            cycles: List of HeatingCycle objects extracted for one period
+            coverage: Span whose history was read in full, whose stored cycles are replaced
 
         Raises:
             Exception: If the cycles could not be stored; a failure to learn from stored
@@ -591,7 +601,7 @@ class HeatingCycleLifecycleManager:
 
         # Outside the try below: cycles that were not saved must leave their days unexplored,
         # so they are extracted again (#352).
-        await self._store_cycles(cycles)
+        await self._store_cycles(cycles, coverage)
 
         try:
             # LHS cascade is a replacement operation, so it must receive the full retention
@@ -626,8 +636,14 @@ class HeatingCycleLifecycleManager:
 
         _LOGGER.debug("Exiting HeatingCycleLifecycleManager._on_cycles_extracted")
 
-    async def _store_cycles(self, cycles: list[HeatingCycle]) -> None:
-        """Add extracted cycles to the persistent storage, if any.
+    async def _store_cycles(
+        self, cycles: list[HeatingCycle], coverage: HistoryCoverage | None
+    ) -> None:
+        """Store extracted cycles, replacing the stored ones whose history was read again.
+
+        Args:
+            cycles: The cycles extracted for a period
+            coverage: Span whose history was read in full; None only adds the cycles
 
         Raises:
             Exception: Whatever the storage raises.
@@ -636,11 +652,19 @@ class HeatingCycleLifecycleManager:
             return
         # Use a deterministic search_end_time tied to the extracted data
         search_end_time = max(cycle.end_time for cycle in cycles)
+        device_id = self._device_config.device_id
+        outdated: tuple[HeatingCycle, ...] = ()
+        if coverage is not None:
+            cache_data = await self._heating_cycle_storage.get_cache_data(device_id)
+            stored = cache_data.cycles if cache_data is not None else ()
+            changes = reconcile_cycles(cycles, stored, coverage)
+            outdated, cycles = changes.outdated, list(changes.new)
         await self._heating_cycle_storage.append_cycles(
-            self._device_config.device_id,
+            device_id,
             cycles,
             search_end_time,
             self._device_config.lhs_retention_days,
+            replaced=outdated,
         )
         _LOGGER.debug(
             "Updated heating cycle storage with %d cycles (search_end_time=%s)",
@@ -857,6 +881,11 @@ class HeatingCycleLifecycleManager:
         start_date = end_date - timedelta(days=self._device_config.task_range_days - 1)
         return start_date, end_date
 
+    def _retention_start(self) -> date:
+        """Return the first day cycles are kept for."""
+        now = self._get_current_time_for_extraction(None)
+        return (now - timedelta(days=self._device_config.lhs_retention_days)).date()
+
     async def _calculate_backfill_window(self) -> tuple[date, date] | None:
         """Calculate the next historical period to backfill, or None if complete.
 
@@ -887,10 +916,7 @@ class HeatingCycleLifecycleManager:
             )
             return None
 
-        max_start = (
-            self._get_current_time_for_extraction(None)
-            - timedelta(days=self._device_config.lhs_retention_days)
-        ).date()
+        max_start = self._retention_start()
 
         if oldest <= max_start + timedelta(days=1):
             _LOGGER.debug(
@@ -932,10 +958,7 @@ class HeatingCycleLifecycleManager:
         if cache_data is None or not cache_data.explored_dates:
             return None
 
-        retention_start = (
-            self._get_current_time_for_extraction(None)
-            - timedelta(days=self._device_config.lhs_retention_days)
-        ).date()
+        retention_start = self._retention_start()
         search_start = max(min(cache_data.explored_dates), retention_start)
         search_end = before - timedelta(days=1)
         if search_start > search_end:
@@ -1569,81 +1592,3 @@ class HeatingCycleLifecycleManager:
             return False
         _LOGGER.debug("Exiting HeatingCycleLifecycleManager.can_cancel_extraction")
         return True
-
-    async def reextract_days(self, start_date: date, end_date: date) -> ReextractionReport:
-        """Read past days again from the recorder, on the user's request (#352).
-
-        Recovers the cycles of days marked explored without them. The stored cycles are
-        kept, since the recorder may have purged these days, and win over a cycle found
-        again. A day that fails stays unexplored, so the next refreshes retry it.
-
-        Args:
-            start_date: First day to read again (inclusive)
-            end_date: Last day to read again (inclusive), yesterday at the latest
-
-        Returns:
-            What was found, stored, and could not be processed
-
-        Raises:
-            ValueError: If the period is empty, too long, not over or out of retention
-            RuntimeError: If cycles are not stored, or if a learning reset or an unload
-                interrupted the extraction
-        """
-        _LOGGER.debug("Entering HeatingCycleLifecycleManager.reextract_days")
-        self._validate_reextraction(start_date, end_date)
-        storage = self._heating_cycle_storage
-        if storage is None:
-            raise RuntimeError("Heating cycles are not stored for this device")
-
-        device_id = self._device_config.device_id
-        _LOGGER.info(
-            "Reading again %s to %s on request (device=%s)", start_date, end_date, device_id
-        )
-        found = added = 0
-
-        async def store_new_cycles(cycles: list[HeatingCycle]) -> None:
-            nonlocal found, added
-            cache_data = await storage.get_cache_data(device_id)
-            new_cycles = cycles_not_stored(cycles, cache_data.cycles if cache_data else ())
-            await self._on_cycles_extracted(new_cycles)
-            found += len(cycles)
-            added += len(new_cycles)
-
-        queue = self._create_extraction_queue(on_cycles_extracted=store_new_cycles)
-        await queue.populate_queue(start_date, end_date)
-        # A learning reset or an unload holds the lock while it cancels the range tasks.
-        async with self._relearn_lock:
-            await storage.forget_explored_dates(device_id, _days_between(start_date, end_date))
-            task = asyncio.create_task(queue.run_queue())
-            self._range_tasks.add(task)
-            task.add_done_callback(self._range_tasks.discard)
-
-        # wait() rather than awaiting the task: its cancellation is not the caller's.
-        await asyncio.wait({task})
-        if task.cancelled():
-            raise RuntimeError("The extraction was interrupted by a learning reset or an unload")
-        task.result()
-
-        report = ReextractionReport(start_date, end_date, found, added, queue.unexplored_days)
-        _LOGGER.info("Read again on request (device=%s): %s", device_id, report)
-        _LOGGER.debug("Exiting HeatingCycleLifecycleManager.reextract_days")
-        return report
-
-    def _validate_reextraction(self, start_date: date, end_date: date) -> None:
-        """Check that a period can be read again.
-
-        Raises:
-            ValueError: If the period is empty, too long, not over or out of retention
-        """
-        today = self._get_current_time_for_extraction(None).date()
-        if end_date < start_date:
-            raise ValueError("The first day must not be after the last one")
-        if end_date >= today:
-            raise ValueError("Only finished days can be read again, yesterday at the latest")
-        if (end_date - start_date).days >= MAX_REEXTRACTED_DAYS:
-            raise ValueError(f"At most {MAX_REEXTRACTED_DAYS} days can be read again at once")
-        if start_date < today - timedelta(days=self._device_config.lhs_retention_days):
-            raise ValueError(
-                f"Cycles are kept {self._device_config.lhs_retention_days} days: "
-                "older days cannot be read again"
-            )
