@@ -5,14 +5,14 @@ critical_reviewer_agent: speckit.clarify
 plan_reviewer_agent: speckit.checklist
 tasks_reviewer_agent: speckit.analyze
 implementation_reviewer_agent: speckit.review
-review_status: pending
+review_status: in_review
 ---
 
 # Feature Specification: Learn How Fast Each Room Cools Down
 
 **Feature Branch**: `feature/issue-332-cooling-model`
 **Created**: 2026-12-26
-**Status**: Draft
+**Status**: Implemented, waiting for the replay on recorded history
 **Input**: GitHub issue #332 — "Learn how fast each room cools down: heat-loss model from cooling
 periods"
 
@@ -43,10 +43,10 @@ learned (12 learned nights, 0.1 °C sensor), in °C, as single `k` / two-coeffic
 
 | Simulated room | learned `p` | 30 min | 1 h | 2 h | 4 h | 8 h |
 |---|---|---|---|---|---|---|
-| Light, convector | 0.41 | 0.40 / 0.21 | 0.66 / 0.15 | 0.61 / 0.21 | 0.34 / 0.22 | 1.32 / 0.25 |
-| Medium, radiator | 0.60 | 0.04 / 0.20 | 0.23 / 0.10 | 0.39 / 0.22 | 0.26 / 0.23 | 1.14 / 0.30 |
-| Heavy, underfloor | 1.03 | 0.06 / 0.05 | 0.05 / 0.04 | 0.07 / 0.08 | 0.17 / 0.17 | 0.22 / 0.23 |
-| Medium, warm neighbouring rooms | 0.60 | 0.06 / 0.22 | 0.27 / 0.10 | 0.41 / 0.23 | 0.24 / 0.21 | 1.21 / 0.34 |
+| Light, convector | 0.45 | 0.40 / 0.19 | 0.66 / 0.16 | 0.61 / 0.22 | 0.34 / 0.23 | 1.32 / 0.21 |
+| Medium, radiator | 0.60 | 0.04 / 0.21 | 0.23 / 0.10 | 0.39 / 0.21 | 0.26 / 0.22 | 1.14 / 0.28 |
+| Heavy, underfloor | 1.05 | 0.06 / 0.05 | 0.05 / 0.04 | 0.07 / 0.08 | 0.17 / 0.18 | 0.22 / 0.21 |
+| Medium, warm neighbouring rooms | 0.55 | 0.06 / 0.23 | 0.27 / 0.10 | 0.41 / 0.22 | 0.24 / 0.22 | 1.21 / 0.30 |
 
 The formula is less accurate than `k` at 30 minutes in the two medium rooms. A table of learned
 values at fixed times was also tried: it is about as accurate overall, but needs more nights at
@@ -103,8 +103,11 @@ Decided with the maintainer:
 - Q: Which horizon matters? → A: None in particular. The model is learned and judged from 30
   minutes to 8 hours.
 - Q: Which thermostats? → A: Standard climates as well as VTherm, as far as possible.
+- Q: A setting to pick a window sensor on a standard climate? → A: No.
+- Q: Replay the recorded history before coding? → A: No: the code comes first, the maintainer
+  replays it on their own installation (`scripts/replay_cooling.py`).
 
-Proposed by the producer, to be confirmed:
+Chosen by the producer, implemented as such, to be confirmed at the review:
 
 - Q: When does a segment start and end? → A: It starts when the thermostat stops heating and ends
   at the first of: heating resumes, a window opens, sunrise, the room is warmed by something else,
@@ -113,7 +116,7 @@ Proposed by the producer, to be confirmed:
   stopped in both cases.
 - Q: Open window on a thermostat that does not report it? → A: The fit minimises absolute errors
   over all nights, so a minority of aired nights has little effect. Using only the dark hours also
-  removes the usual daytime airing. A setting to pick a window sensor is left for later.
+  removes the usual daytime airing.
 - Q: Daylight? → A: Only the dark part of a segment is used: a stop before sunset starts no
   segment, and sunrise ends one. When the sun position is unknown, daylight is not checked.
 - Q: Another heat source? → A: Once the room has dropped below its start temperature, regaining
@@ -278,8 +281,8 @@ Scenario: Reset the learned cooling
 - A segment already under way at the first reading has an unknown start and is not learned.
 - Outdoor temperature missing for part of a segment: the part without it is not used by the model
   that needs it.
-- A sensor that reports rarely: the temperature at a time is the last one reported; nothing is
-  sampled while the climate entity was unavailable.
+- A sensor that reports rarely, or a climate briefly unavailable: the temperature at a time is the
+  last one reported.
 - VTherm without window detection has no window binary sensor: it is handled like a standard climate.
 - Missing or unavailable window history counts as "not known", never as open.
 - Load shedding (`power` preset) without heating is genuine cooling and is learned. The `safety`
@@ -305,8 +308,8 @@ Scenario: Reset the learned cooling
 - **FR-006**: With an outdoor source, a sample MUST be used only if the indoor-outdoor gap is at
   least 3 °C at the start and at that sample.
 - **FR-007**: `τ` and `p` MUST be fitted together on the samples of all stored segments within the
-  retention window, minimising the sum of absolute errors, within bounds set as constants. At least
-  3 segments are needed. The coefficients are recomputed, not stored.
+  retention window, minimising the sum of absolute errors on `(t / τ)^p`, with `p` between 0.3 and
+  2. At least 3 segments are needed. The coefficients are recomputed, not stored.
 - **FR-008**: A domain service MUST provide the temperature after a duration and the time to cool to
   a floor, and MUST tell apart "not learned", "beyond the learned range" and a value.
 - **FR-009**: Segments MUST be stored per device in Home Assistant storage, pruned with the
@@ -333,8 +336,8 @@ Scenario: Reset the learned cooling
 - **WR-001**: Producer: `speckit.specify`. Critical reviewer: `speckit.clarify`.
 - **WR-002**: Reviewers: `speckit.checklist` (plan), `speckit.analyze` (tasks), `speckit.review`
   (implementation).
-- **WR-003**: The proposed answers under Clarifications stay open until the maintainer confirms
-  them; the plan does not start before.
+- **WR-003**: The answers chosen by the producer stay open until the maintainer confirms them; the
+  pull request stays a draft until the replay of SC-001 to SC-004 is read.
 
 ### Documentation Requirements *(mandatory)*
 
