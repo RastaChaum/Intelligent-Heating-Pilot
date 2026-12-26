@@ -7,6 +7,7 @@ to persist heating cycles with incremental update support.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -218,6 +219,7 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
         new_cycles: list[HeatingCycle],
         search_end_time: datetime,
         retention_days: int | None = None,
+        replaced: Collection[HeatingCycle] = (),
     ) -> None:
         """Append new cycles to the cache and update search timestamp.
 
@@ -226,6 +228,7 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             new_cycles: List of new cycles to append
             search_end_time: Timestamp marking the end of this search period
             retention_days: Optional retention days to store with cache metadata
+            replaced: Stored cycles to remove in the same save
         """
         _LOGGER.debug("Entering HAHeatingCycleStorage.append_cycles")
         _LOGGER.debug(
@@ -241,7 +244,12 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
         # Get existing cache or initialize
         existing_cache = await self.get_cache_data(device_id)
 
-        existing_cycles = list(existing_cache.cycles) if existing_cache else []
+        replaced_starts = {cycle.start_time for cycle in replaced}
+        existing_cycles = [
+            cycle
+            for cycle in (existing_cache.cycles if existing_cache else ())
+            if cycle.start_time not in replaced_starts
+        ]
         existing_explored_dates = set(existing_cache.explored_dates) if existing_cache else set()
 
         # Deduplicate: Use (start_time, device_id) as key
@@ -350,20 +358,16 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
         )
         _LOGGER.debug("Exiting HAHeatingCycleStorage.append_explored_dates")
 
-    async def forget_explored_dates(self, device_id: str, dates: set[date]) -> None:
-        """Mark days as not explored, so they are extracted again; their cycles are kept.
+    async def forget_explored_dates(self, device_id: str) -> None:
+        """Mark every day as not explored, so the history is extracted again.
 
         Args:
             device_id: The device identifier
-            dates: Days to extract again; those not explored are ignored
         """
         _LOGGER.debug("Entering HAHeatingCycleStorage.forget_explored_dates")
-        cache_data = await self.get_cache_data(device_id)
-        if cache_data is not None and cache_data.explored_dates & dates:
-            self._data[device_id] = {
-                **self._data[device_id],
-                "explored_dates": [d.isoformat() for d in cache_data.explored_dates - dates],
-            }
+        await self._ensure_loaded()
+        if self._data.get(device_id, {}).get("explored_dates"):
+            self._data[device_id] = {**self._data[device_id], "explored_dates": []}
             await self._save_data()
         _LOGGER.debug("Exiting HAHeatingCycleStorage.forget_explored_dates")
 

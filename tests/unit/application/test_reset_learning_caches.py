@@ -34,6 +34,9 @@ from custom_components.intelligent_heating_pilot.domain.constants import (
 from custom_components.intelligent_heating_pilot.domain.interfaces.device_config_reader_interface import (
     DeviceConfig,
 )
+from custom_components.intelligent_heating_pilot.domain.value_objects.relearn_scope import (
+    RelearnScope,
+)
 from custom_components.intelligent_heating_pilot.heating_application import (
     HeatingApplication,
 )
@@ -273,14 +276,14 @@ def app_with_stale_caches() -> HeatingApplication:
 
 
 class TestHeatingApplicationResetLearning:
-    """async_reset_learning() must refresh everything derived from learned data."""
+    """async_relearn() must refresh everything derived from learned data."""
 
     @pytest.mark.asyncio
     async def test_delegates_reset_to_orchestrator(
         self, app_with_stale_caches: HeatingApplication
     ) -> None:
         """Storage and lifecycle caches are reset through the orchestrator."""
-        await app_with_stale_caches.async_reset_learning()
+        await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)
 
         app_with_stale_caches._orchestrator.reset_all_learning_data.assert_awaited_once_with(
             device_id=DEVICE_ID, keep_arrivals=False
@@ -291,7 +294,7 @@ class TestHeatingApplicationResetLearning:
         self, app_with_stale_caches: HeatingApplication
     ) -> None:
         """Relearning for another mode keeps the arrivals that compare the modes (#351)."""
-        await app_with_stale_caches.async_reset_learning(keep_arrivals=True)
+        await app_with_stale_caches.async_relearn(RelearnScope.CYCLES)
 
         app_with_stale_caches._orchestrator.reset_all_learning_data.assert_awaited_once_with(
             device_id=DEVICE_ID, keep_arrivals=True
@@ -300,7 +303,7 @@ class TestHeatingApplicationResetLearning:
     @pytest.mark.asyncio
     async def test_sensor_caches_are_reset(self, app_with_stale_caches: HeatingApplication) -> None:
         """Global LHS goes back to default and previously learned hours become unknown."""
-        await app_with_stale_caches.async_reset_learning()
+        await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)
 
         assert app_with_stale_caches.get_learned_heating_slope() == DEFAULT_LEARNED_SLOPE
         assert app_with_stale_caches.get_contextual_learned_heating_slope(6) is None
@@ -310,7 +313,7 @@ class TestHeatingApplicationResetLearning:
         self, app_with_stale_caches: HeatingApplication
     ) -> None:
         """The Dead Time sensor refreshes and anticipation is recalculated."""
-        await app_with_stale_caches.async_reset_learning()
+        await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)
 
         app_with_stale_caches.hass.bus.async_fire.assert_called_once_with(
             EVENT_DEAD_TIME_UPDATED,
@@ -332,7 +335,7 @@ class TestHeatingApplicationResetLearning:
         )
 
         with pytest.raises(LearningResetError):
-            await app_with_stale_caches.async_reset_learning()
+            await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)
 
         assert app_with_stale_caches._contextual_lhs_cache == {}
         app_with_stale_caches.hass.bus.async_fire.assert_called_once_with(
@@ -363,7 +366,7 @@ class TestHeatingApplicationResetLearning:
 
         update = asyncio.create_task(app.async_update())
         await anticipation_started.wait()
-        reset = asyncio.create_task(app.async_reset_learning())
+        reset = asyncio.create_task(app.async_relearn(RelearnScope.EVERYTHING))
         await asyncio.sleep(0)
         app._orchestrator.reset_all_learning_data.assert_not_awaited()
 
@@ -380,7 +383,7 @@ class TestHeatingApplicationResetLearning:
         """Without an orchestrator, nothing is touched."""
         app_with_stale_caches._orchestrator = None
 
-        await app_with_stale_caches.async_reset_learning()
+        await app_with_stale_caches.async_relearn(RelearnScope.EVERYTHING)
 
         assert app_with_stale_caches._lhs_cache == STALE_GLOBAL_LHS
         app_with_stale_caches.hass.bus.async_fire.assert_not_called()
@@ -402,10 +405,28 @@ class TestHeatingApplicationRelaunchesExtractionAfterReset:
 
     @pytest.mark.asyncio
     async def test_extraction_relaunched_after_reset(self, app: HeatingApplication) -> None:
-        """The startup extraction window is requested again once the reset is done."""
-        await app.async_reset_learning()
+        """The whole history is requested again once the reset is done."""
+        await app.async_relearn(RelearnScope.EVERYTHING)
 
-        app._heating_cycle_manager.refresh_heating_cycle_cache.assert_awaited_once()
+        app._heating_cycle_manager.refresh_heating_cycle_cache.assert_awaited_once_with(
+            whole_history=True
+        )
+
+    @pytest.mark.asyncio
+    async def test_reading_the_history_again_forgets_nothing_learned(
+        self, app: HeatingApplication
+    ) -> None:
+        """Slopes, dead time and arrivals stay in use while the history is read (#352)."""
+        app._heating_cycle_manager.forget_explored_history = AsyncMock()
+
+        await app.async_relearn(RelearnScope.HISTORY)
+
+        app._heating_cycle_manager.forget_explored_history.assert_awaited_once()
+        app._heating_cycle_manager.refresh_heating_cycle_cache.assert_awaited_once_with(
+            whole_history=True
+        )
+        app._orchestrator.reset_all_learning_data.assert_not_awaited()
+        assert app._lhs_cache == STALE_GLOBAL_LHS
 
     @pytest.mark.asyncio
     async def test_extraction_relaunched_after_partial_reset(self, app: HeatingApplication) -> None:
@@ -415,7 +436,7 @@ class TestHeatingApplicationRelaunchesExtractionAfterReset:
         app._lhs_storage.get_learned_dead_time = AsyncMock(return_value=None)
 
         with pytest.raises(LearningResetError):
-            await app.async_reset_learning()
+            await app.async_relearn(RelearnScope.EVERYTHING)
 
         app._heating_cycle_manager.refresh_heating_cycle_cache.assert_awaited_once()
 
@@ -426,12 +447,12 @@ class TestHeatingApplicationRelaunchesExtractionAfterReset:
         """Holding the lock would block every anticipation update during the launch."""
         lock_states: list[bool] = []
 
-        async def record_lock_state() -> None:
+        async def record_lock_state(whole_history: bool) -> None:
             lock_states.append(app._learning_lock.locked())
 
         app._heating_cycle_manager.refresh_heating_cycle_cache.side_effect = record_lock_state
 
-        await app.async_reset_learning()
+        await app.async_relearn(RelearnScope.EVERYTHING)
 
         assert lock_states == [False]
 
@@ -440,7 +461,7 @@ class TestHeatingApplicationRelaunchesExtractionAfterReset:
         """A zero history lookback disables extraction, reset included."""
         app._data_retention_days = 0
 
-        await app.async_reset_learning()
+        await app.async_relearn(RelearnScope.EVERYTHING)
 
         app._heating_cycle_manager.refresh_heating_cycle_cache.assert_not_awaited()
 

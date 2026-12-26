@@ -23,8 +23,7 @@ a period explored without its cycles: any exception of the extraction, and a sto
 swallowed by `_on_cycles_extracted()`. #187 had only covered failed history reads. The daily
 refresh also marked today explored, hours before the day was over.
 
-This specification covers the integration. The card's button for the recovery command is a
-separate change.
+Relearning from the history covers the integration and the card.
 
 ## Clarifications
 
@@ -38,13 +37,17 @@ separate change.
   storage failure, which reading the history again cannot fix. Both are left to the daily refresh.
 - Q: Does a failure to learn (slopes, dead time) leave the days unexplored? → A: No. The cycles
   are stored, and the next learning reads them all.
-- Q: Does a re-extraction replace the stored cycles? → A: No. The Recorder may have purged these
-  days, so removing cycles could lose them. A stored cycle also wins over an extracted one that
-  overlaps it: read alone, a day starts with the tail of the cycle that ran over midnight.
-- Q: `on_demand_extraction()`? → A: Replaced by `reextract_days()`. Nothing called it, it did not
-  forget the explored days, and a learning reset did not stop it.
-- Q: How long a period? → A: 14 days per request, like `cycles/detect`, within the retention and
-  before today.
+- Q: `on_demand_extraction()`? → A: Removed. Nothing called it, it did not forget the explored
+  days, and a learning reset did not stop it.
+
+### Session 2026-12-26
+
+- Q: A command reading chosen days again, next to the learning reset? → A: No. Both forget, read
+  the recorder and learn. They are one operation, like the change of learning mode, and differ
+  only in what is forgotten first.
+- Q: Does relearning replace the stored cycles? → A: Only those whose whole history was read
+  again. The Recorder keeps no heating state beyond its retention, so any other removed cycle
+  would be lost for good.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -64,13 +67,14 @@ separate change.
 
 **Acceptance Scenarios**:
 
-1. **Given** explored days without their cycles, **When** an administrator calls
-   `cycles/reextract` on them, **Then** the cycles are stored and learned from, and the response
-   tells how many were found and added.
-2. **Given** a cycle stored from 23:00 to 02:00, **When** the second day is read again, **Then**
+1. **Given** explored days without their cycles, **When** an administrator relearns from the
+   history, **Then** the cycles still in the recorder are stored and learned from.
+2. **Given** cycles whose history is purged, in full or in part, **When** the history is read
+   again, **Then** they are kept.
+3. **Given** a cycle stored from 23:00 to 02:00, **When** the second day is read again, **Then**
    no cycle starting at midnight is added.
-3. **Given** a re-extraction in progress, **When** learning is reset, **Then** it stops and the
-   caller gets an error.
+4. **Given** the choice to forget the rest, **When** the card asks to confirm, **Then** it says how
+   many cycles are lost for good.
 
 ### Edge Cases
 
@@ -85,8 +89,8 @@ separate change.
 - **FR-003**: Today and later days MUST NOT be marked explored, whatever the caller.
 - **FR-004**: Days explored without cycles because of an error, and days left to retry, MUST be
   logged at WARNING with the device's friendly name.
-- **FR-005**: `cycles/reextract` MUST be restricted to administrators and MUST keep the stored
-  cycles.
+- **FR-005**: `cycles/relearn` MUST be restricted to administrators and, unless asked to forget,
+  MUST keep every cycle whose history is no longer complete in the recorder.
 - **FR-006**: The CHANGELOG and the documentation MUST describe the change.
 
 ## Success Criteria *(mandatory)*

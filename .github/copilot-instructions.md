@@ -144,6 +144,7 @@ tests/
 4. **DEVELOPMENT_STANDARDS.md** - This is the single source of truth for development standards (see `docs/contributors/DEVELOPMENT_STANDARDS.md`). Keep it updated with team learnings.
 5. **Docs location policy** - User and contributor documentation belongs in `docs/`; architecture docs belong in `docs/architecture/`; maintainer procedures belong in `docs/maintainers/`.
 6. **Root markdown policy** - Do not add non-standard documentation files at the repository root. Keep the root limited to standard GitHub entry documents such as `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, and `LICENSE`.
+7. **Concise changelog** - One entry per issue in `CHANGELOG.md`, one short sentence on what the user gains. Follow the Changelog section of `docs/contributors/DEVELOPMENT_STANDARDS.md`.
 
 ### Example: Testing with Interfaces
 

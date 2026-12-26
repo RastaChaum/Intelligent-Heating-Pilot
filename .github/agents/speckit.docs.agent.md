@@ -37,6 +37,8 @@ documentation set concise, consistent, and easy to navigate.
 - Prefer updating existing documents over creating new markdown files.
 - Do not create ad-hoc report files unless explicitly requested.
 - Keep examples aligned with actual current behavior.
+- CHANGELOG.md follows the Changelog section of `docs/contributors/DEVELOPMENT_STANDARDS.md`:
+  one short entry per issue.
 - Update version numbers and release notes only when the change requires it.
 - If a feature changes user-visible behavior, documentation updates are mandatory.
 

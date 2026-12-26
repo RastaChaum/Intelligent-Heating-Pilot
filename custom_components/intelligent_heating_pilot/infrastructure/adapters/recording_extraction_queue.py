@@ -23,6 +23,7 @@ except ImportError:
 
 from ...const import DEFAULT_TASK_RANGE_DAYS
 from ...domain.interfaces.heating_cycle_service_interface import MissingHistoryError
+from ...domain.services.cycle_reconciliation import HistoryCoverage, history_coverage
 from ...domain.services.history_reading import read_period_history
 from ...domain.value_objects.historical_data import (
     HistoricalDataKey,
@@ -140,7 +141,7 @@ class RecordingExtractionQueue:
         self._failed_count = 0
         self._cancel_requested = False
         self._warned_no_hvac_action = False
-        self._unexplored_days: list[date] = []
+        self._coverage: HistoryCoverage | None = None
 
         _LOGGER.debug(
             "Initialized RecordingExtractionQueue for device=%s, entity=%s, task_range_days=%d",
@@ -176,7 +177,6 @@ class RecordingExtractionQueue:
         self._extracted_count = 0
         self._failed_count = 0
         self._cancel_requested = False
-        self._unexplored_days = []
 
         # Clear existing queue
         self._queue.clear()
@@ -277,9 +277,9 @@ class RecordingExtractionQueue:
             _LOGGER.debug("Exiting RecordingExtractionQueue.run_queue")
 
     @property
-    def unexplored_days(self) -> tuple[date, ...]:
-        """Days of the last run left unexplored by an error, to be read again later."""
-        return tuple(self._unexplored_days)
+    def coverage(self) -> HistoryCoverage | None:
+        """Span whose history was read in full for the cycles being handed over."""
+        return self._coverage
 
     async def _process_period(self, start_date: date, end_date: date) -> bool:
         """Extract a period, hand over its cycles, then mark it explored.
@@ -364,7 +364,7 @@ class RecordingExtractionQueue:
     def _leave_unexplored(
         self, start_date: date, end_date: date, reason: str, error: Exception
     ) -> None:
-        """Log and record the days of a period that a later refresh will read again."""
+        """Log the days of a period that a later refresh will read again."""
         _LOGGER.warning(
             "[%s] %s to %s left unexplored to retry later, %s: %s",
             self._device_name(),
@@ -372,10 +372,6 @@ class RecordingExtractionQueue:
             end_date,
             reason,
             error,
-        )
-        self._unexplored_days.extend(
-            start_date + timedelta(days=offset)
-            for offset in range((end_date - start_date).days + 1)
         )
 
     async def _mark_explored(self, start_date: date, end_date: date) -> bool:
@@ -453,6 +449,7 @@ class RecordingExtractionQueue:
         end_time = datetime.combine(end_date, time.max).replace(tzinfo=local_tz)
 
         historical_data_set = await self._fetch_period_history(start_time, end_time)
+        self._coverage = history_coverage(historical_data_set, end_time)
 
         if self._lacks_heating_state(historical_data_set):
             self._warn_no_hvac_action()
