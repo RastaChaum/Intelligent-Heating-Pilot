@@ -93,13 +93,14 @@ hour nearest to its end, exactly as IHP learns it.
 
 Move the pointer over an hour to read its slope and its cycles. **Click an hour** to list,
 below, every cycle learned under it, whatever its date, used or not: the cycles that make
-its slope, or the ones that got it rejected. Click it again, or **Back to the period
-shown**, to go back. This chart also opens full screen.
+its slope, or the ones that got it rejected. Click it again, or **Period shown**, to
+go back. This chart also opens full screen.
 
 ### Heating cycles
 
-The cycles of the period the timeline shows, newest first; **Show all** lists every stored
-cycle, and clicking an hour of the slopes chart lists that hour's. For each: start, duration, start and end temperatures, target,
+Newest first. **Period shown** lists the cycles of the period the timeline shows; **Whole
+history** lists every cycle IHP keeps, whatever the timeline shows. Clicking an hour of the
+slopes chart lists that hour's. For each: start, duration, start and end temperatures, target,
 heating slope, dead time, outdoor temperature, and whether IHP learns from it. When it does
 not, the card says why:
 
@@ -114,6 +115,7 @@ not, the card says why:
 | Too slow for the former rule | A cycle stored in an older format, slower than 0.2 °C/h. |
 | No clear rise in the temperature | *Rise fit* only: the fitted rise does not describe the readings well enough. |
 | Slope far above the other cycles | *Rise fit* only: more than three times the median slope of the period. |
+| Warmed abnormally fast | *Rise fit* only: at one point the room warmed far faster than in its other cycles (see below). |
 
 A thermostat driven by TPI often holds the room a few tenths below its target with short
 heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP names it a
@@ -122,6 +124,18 @@ heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP na
 the **Regulation (N)** filter, shown when there are some, lists them. A cycle whose room
 warmed up is never a regulation cycle, however close to the target it started. Many of them
 may mean your thermostat settles below its target: see its TPI settings.
+
+A shower or an oven warms a room faster than its heater does. For each *rise fit* cycle, IHP
+measures the **fastest 15 minutes** and compares them with those of the room's other cycles.
+The limit is the median of the room plus 3.5 times the usual spread around it, and at least
+two steps of your sensor above the median. A cycle above the limit is shown as **Warmed
+abnormally fast** and is not learned from; its details give its speed and the room's limit.
+
+- The check starts once the room has 8 cycles IHP can learn from.
+- Cycles you exclude do not count in what is usual for the room. If showers happen during most
+  preheats, exclude those cycles by hand so that IHP can tell them apart.
+- Heat that comes slowly, such as the sun, is not detected.
+- Cycles stored before this check have no speed: **Learn again from the history** measures them.
 
 Open a cycle to see its temperature curve (dead time shaded, measured slope dotted, target
 dashed; move the pointer over it to read the temperature), all its values and the slope of the hour it is learned under. When the recorder no

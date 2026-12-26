@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
+from ..constants import WARMING_PEAK_WINDOW_MINUTES
+
 
 class AnchorKind(Enum):
     """The control event a rise is anchored on: when the heating demand started."""
@@ -132,6 +134,25 @@ class RiseFit:
 
 
 @dataclass(frozen=True)
+class WarmingPeak:
+    """The fastest warming of a rise (#310).
+
+    Attributes:
+        gain: Most the room gained within ``WARMING_PEAK_WINDOW_MINUTES``, in °C.
+        sensor_step: Smallest change between two readings of the rise, in °C: how coarsely
+            the gain is known.
+    """
+
+    gain: float
+    sensor_step: float
+
+    @property
+    def per_hour(self) -> float:
+        """The gain as a speed, in °C/h."""
+        return self.gain * 60.0 / WARMING_PEAK_WINDOW_MINUTES
+
+
+@dataclass(frozen=True)
 class HeatingRise:
     """A rise of the room temperature anchored on a heating demand, and its identification.
 
@@ -145,6 +166,7 @@ class HeatingRise:
         disturbed: Whether VTherm recorded safety mode, or a load shedding too long to be
             bridged, during the rise.
         verdict: Whether the rise can be learned from.
+        warming_peak: Its fastest warming, or None when the room never warmed.
     """
 
     device_id: str
@@ -155,6 +177,7 @@ class HeatingRise:
     fit: RiseFit | None
     disturbed: bool
     verdict: RiseVerdict
+    warming_peak: WarmingPeak | None = None
 
     @property
     def anchor_time(self) -> datetime:

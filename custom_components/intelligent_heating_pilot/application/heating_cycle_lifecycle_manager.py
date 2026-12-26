@@ -17,6 +17,8 @@ from ..domain.services.cycle_reconciliation import HistoryCoverage, reconcile_cy
 from ..domain.services.extraction_date_range_calculator import ExtractionDateRangeCalculator
 from ..domain.services.history_reading import read_period_history
 from ..domain.services.learning_cycle_filter import filter_learnable_cycles
+from ..domain.services.warming_anomaly import mark_abnormal_warming
+from ..domain.value_objects.cycle_exclusion import CycleExclusion
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.historical_data import HistoricalDataSet
 from ..infrastructure.adapters.recording_extraction_queue import RecordingExtractionQueue
@@ -372,13 +374,11 @@ class HeatingCycleLifecycleManager:
             cache_data = await self._heating_cycle_storage.get_cache_data(device_id)
             if cache_data is not None:
                 # Filter cycles within the requested window
-                cycles = await self._with_exclusions(
-                    [
-                        cycle
-                        for cycle in cache_data.cycles
-                        if start_time <= cycle.start_time <= end_time
-                    ]
-                )
+                cycles = [
+                    cycle
+                    for cycle in await self._judged(list(cache_data.cycles))
+                    if start_time <= cycle.start_time <= end_time
+                ]
                 _LOGGER.debug("Returning %d cycles from cache", len(cycles))
                 _LOGGER.debug("Exiting HeatingCycleLifecycleManager.get_cycles_for_window")
                 return cycles
@@ -614,7 +614,7 @@ class HeatingCycleLifecycleManager:
                 all_cycles = list(cache_data.cycles) if cache_data is not None else []
             else:
                 all_cycles = cycles  # Fallback: no storage, use extracted cycles
-            all_cycles = await self._with_exclusions(all_cycles)
+            all_cycles = await self._judged(all_cycles)
 
             # Trigger LHS recalculation with ALL cached cycles
             await self._trigger_lhs_cascade(all_cycles)
@@ -1274,7 +1274,7 @@ class HeatingCycleLifecycleManager:
         except Exception as exc:
             _LOGGER.warning("Error loading cached cycles: %s", exc)
             return []
-        return await self._with_exclusions(list(cache_data.cycles) if cache_data else [])
+        return await self._judged(list(cache_data.cycles) if cache_data else [])
 
     async def _prune_exclusions(self, now: datetime) -> None:
         """Forget the exclusions of cycles that left the retention window (#329).
@@ -1303,28 +1303,33 @@ class HeatingCycleLifecycleManager:
                 self._device_config.device_id,
             )
 
-    async def _with_exclusions(self, cycles: list[HeatingCycle]) -> list[HeatingCycle]:
-        """Mark the cycles the user excluded, so that learning leaves them out (#329).
+    async def _judged(self, cycles: list[HeatingCycle]) -> list[HeatingCycle]:
+        """Mark the cycles learning leaves out: excluded by the user, or abnormally warmed.
 
-        An unreadable exclusion storage must not stop learning: the cycles are then
-        learned from as if none were excluded, and the error is logged.
+        The user's exclusions come first (#329), as an excluded cycle does not tell what is
+        usual for the room (#310).
 
         Args:
-            cycles: Cycles about to be handed to learning or to a reader.
+            cycles: Every stored cycle, about to be handed to learning or to a reader.
 
         Returns:
-            The same cycles, with ``excluded`` set where the user excluded them.
+            The same cycles, with ``excluded`` and ``abnormal_warming`` set where they apply.
         """
-        if self._cycle_exclusion_storage is None or not cycles:
-            return cycles
+        return mark_abnormal_warming(apply_exclusions(cycles, await self._exclusions()))
+
+    async def _exclusions(self) -> tuple[CycleExclusion, ...]:
+        """The user's exclusions.
+
+        An unreadable storage must not stop learning: the cycles are then learned from as if
+        none were excluded, and the error is logged.
+        """
+        if self._cycle_exclusion_storage is None:
+            return ()
         try:
-            exclusions = await self._cycle_exclusion_storage.get_exclusions(
-                self._device_config.device_id
-            )
+            return await self._cycle_exclusion_storage.get_exclusions(self._device_config.device_id)
         except Exception as exc:
             _LOGGER.warning("Error loading cycle exclusions, none applied: %s", exc)
-            return cycles
-        return apply_exclusions(cycles, exclusions)
+            return ()
 
     async def read_history(self, start_time: datetime, end_time: datetime) -> HistoricalDataSet:
         """Read the device's history of a period from the recorder, as extraction does.

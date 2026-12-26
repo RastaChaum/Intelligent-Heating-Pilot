@@ -19,6 +19,7 @@ from ...domain.interfaces import ICycleExclusionStorage, IHeatingCycleService
 from ...domain.services.contextual_lhs_calculator_service import ContextualLHSCalculatorService
 from ...domain.services.cycle_exclusion_policy import apply_exclusions
 from ...domain.services.learning_cycle_filter import CycleLearningVerdict, learning_verdict
+from ...domain.services.warming_anomaly import mark_abnormal_warming, warming_limit
 from ...domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ...domain.value_objects.heating import HeatingCycle
 from ...domain.value_objects.historical_data import HistoricalDataSet
@@ -86,6 +87,7 @@ class CompareCycleDetectionUseCase:
         learning_mode: Callable[[], CycleDetectionMode],
         contextual_lhs_calculator: ContextualLHSCalculatorService,
         exclusion_storage: ICycleExclusionStorage,
+        stored_cycles: Callable[[], Awaitable[list[HeatingCycle]]] | None = None,
     ) -> None:
         """Initialize the use case.
 
@@ -96,6 +98,8 @@ class CompareCycleDetectionUseCase:
             learning_mode: The mode IHP learns from now; it can change at run time.
             contextual_lhs_calculator: Files cycles under the hour learning uses.
             exclusion_storage: The user's exclusions, applied to the learning mode.
+            stored_cycles: The cycles IHP learned from, telling how fast the room usually
+                warms (#310); a period alone is judged against itself.
         """
         self._device_id = device_id
         self._read_history = read_history
@@ -103,6 +107,7 @@ class CompareCycleDetectionUseCase:
         self._learning_mode = learning_mode
         self._calculator = contextual_lhs_calculator
         self._exclusion_storage = exclusion_storage
+        self._stored_cycles = stored_cycles
 
     @property
     def modes(self) -> tuple[CycleDetectionMode, ...]:
@@ -175,7 +180,9 @@ class CompareCycleDetectionUseCase:
             cycles = apply_exclusions(
                 cycles, await self._exclusion_storage.get_exclusions(self._device_id)
             )
-        return sorted(cycles, key=lambda cycle: cycle.start_time)
+        stored = await self._stored_cycles() if self._stored_cycles is not None else []
+        references = stored if warming_limit(stored) is not None else cycles
+        return sorted(mark_abnormal_warming(cycles, references), key=lambda cycle: cycle.start_time)
 
     def _insight(self, cycle: HeatingCycle) -> CycleInsight:
         return CycleInsight(

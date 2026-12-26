@@ -108,7 +108,16 @@ try {
   const rows = () => card(page, () => window.ihpCard.shadowRoot.querySelectorAll("#cycles tr.row").length);
   const inPeriod = await rows();
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="all"]').click());
-  expect((await rows()) > inPeriod, "cycles: showing all did not list more cycles than the period");
+  expect((await rows()) > inPeriod, "cycles: the whole history did not list more cycles than the period");
+  const pressed = await card(page, () =>
+    [...window.ihpCard.shadowRoot.querySelectorAll('[data-action="scope"][aria-pressed="true"]')].map((b) => b.innerText));
+  expect(pressed.join() === "Whole history", `cycles: the scope shown is ${pressed}`);
+  await card(page, () => [...window.ihpCard.shadowRoot.querySelectorAll("#cycles tr.row")]
+    .find((r) => r.innerText.includes("Warmed abnormally fast"))?.click());
+  const peak = await card(page, () => window.ihpCard.shadowRoot.querySelector("#details dl.values")?.innerText || "");
+  expect(peak.includes("Limit of the room"), `abnormal warming: the details do not give the limit (${peak})`);
+  if (process.env.IHP_ANOMALY_SHOT) await page.screenshot({ path: process.env.IHP_ANOMALY_SHOT });
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('#details [data-action="close-dialog"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="period"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="nav"][data-direction="-1"]').click());
   await page.waitForFunction(() => window.ihpCard._anchor && window.ihpCard._data.history);

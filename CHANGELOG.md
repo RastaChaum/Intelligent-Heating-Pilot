@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Showers and ovens no longer distort learning** (#310) – In rise fit mode, a cycle that warms far faster than the room's others is left out, and the card can list the whole history.
+
 ## [0.9.1] - 2026-12-26
 
 ### Fixed
