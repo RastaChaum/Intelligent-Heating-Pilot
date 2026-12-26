@@ -407,6 +407,8 @@ This controls how the initial recorder extraction is chunked. Smaller values = l
 
 ### Safety Shutoff Grace Period
 
+> These settings apply to the **thresholds** detection mode only. The default **rise fit** mode ignores them: see [Comparing the detection modes](CARD.md#comparing-the-detection-modes).
+
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
 | **Safety Shutoff Grace Period** | 10 min | 0–30 min | How long IHP waits before closing a cycle after an unexpected heating stop |
@@ -501,6 +503,8 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 
 #### Cycle Duration Filters
 
+> These settings apply to the **thresholds** detection mode only. The default **rise fit** mode ignores them: see [Comparing the detection modes](CARD.md#comparing-the-detection-modes).
+
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
 | **Minimum Cycle Duration** | 5 minutes | 1 - 30 min | Shortest valid heating cycle |
@@ -521,6 +525,8 @@ Fine-tune how IHP detects and processes heating cycles for the Learned Heating S
 - ⚠️ **Too high**: The slope of a slow approach to the target is measured over a longer stretch, which a plateau below the target can lower
 
 #### Cycle Split Duration (Advanced)
+
+> These settings apply to the **thresholds** detection mode only. The default **rise fit** mode ignores them: see [Comparing the detection modes](CARD.md#comparing-the-detection-modes).
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|

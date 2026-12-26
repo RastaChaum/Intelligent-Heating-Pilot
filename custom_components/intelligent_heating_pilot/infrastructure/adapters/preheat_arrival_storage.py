@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 
 from ...domain.interfaces.preheat_arrival_store_interface import IPreheatArrivalStore
 from ...domain.value_objects.cycle_detection_mode import (
-    DEFAULT_LEARNING_DETECTION_MODE,
+    UNRECORDED_DETECTION_MODE,
     CycleDetectionMode,
 )
 from ...domain.value_objects.preheat_arrival import (
@@ -178,4 +178,4 @@ def _learning_mode(value: Any) -> CycleDetectionMode:
     try:
         return CycleDetectionMode(value)
     except ValueError:
-        return DEFAULT_LEARNING_DETECTION_MODE
+        return UNRECORDED_DETECTION_MODE
