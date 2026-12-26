@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 ### Added
 
 - **Showers and ovens no longer distort learning** (#310) – In rise fit mode, a cycle that warms abnormally fast is left out. The card lists the whole history, lets you include or exclude any cycle, and shows its details properly on a phone.
