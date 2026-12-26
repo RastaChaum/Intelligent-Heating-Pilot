@@ -17,7 +17,7 @@ from homeassistant.helpers.storage import Store
 from ...domain.interfaces import IHeatingCycleStorage
 from ...domain.value_objects import HeatingCycleCacheData
 from ...domain.value_objects.heating import HeatingCycle, TariffPeriodDetail
-from ...domain.value_objects.heating_rise import RiseFit, RiseVerdict
+from ...domain.value_objects.heating_rise import RiseFit, RiseVerdict, WarmingPeak
 from .base_ha_storage import STORAGE_VERSION, BaseHAStorageAdapter
 
 if TYPE_CHECKING:
@@ -546,6 +546,7 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             "identification_verdict": (
                 cycle.identification_verdict.value if cycle.identification_verdict else None
             ),
+            "warming_peak": _peak_to(cycle.warming_peak),
         }
 
         # Serialize tariff details if present
@@ -635,6 +636,7 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
             plateau_start_temp=cycle_dict.get("plateau_start_temp"),
             # Only cycles detected from the temperature response carry them (#351)
             fit=_fit_from(cycle_dict.get("fit")),
+            warming_peak=_peak_from(cycle_dict.get("warming_peak")),
             identification_verdict=(
                 RiseVerdict(cycle_dict["identification_verdict"])
                 if cycle_dict.get("identification_verdict")
@@ -645,6 +647,20 @@ class HAHeatingCycleStorage(BaseHAStorageAdapter[dict[str, Any]], IHeatingCycleS
     def _parse_optional_datetime(self, dt_string: str | None) -> datetime | None:
         """Parse an optional ISO datetime string; None stays None."""
         return self._parse_datetime(dt_string) if dt_string else None
+
+
+def _peak_to(peak: WarmingPeak | None) -> dict[str, float] | None:
+    """The fastest warming of a rise-fit cycle, as stored (#310)."""
+    if peak is None:
+        return None
+    return {"gain": peak.gain, "sensor_step": peak.sensor_step}
+
+
+def _peak_from(raw: dict[str, Any] | None) -> WarmingPeak | None:
+    """The fastest warming of a stored cycle; None when it was not recorded."""
+    if not raw:
+        return None
+    return WarmingPeak(gain=float(raw["gain"]), sensor_step=float(raw["sensor_step"]))
 
 
 def _fit_to(fit: RiseFit | None) -> dict[str, Any] | None:

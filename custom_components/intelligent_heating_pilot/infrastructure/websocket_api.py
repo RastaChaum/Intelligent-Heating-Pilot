@@ -70,6 +70,11 @@ SET_EXCLUDED_SCHEMA: dict[Any, Any] = {
     vol.Required("start_times"): vol.All(cv.ensure_list, [cv.datetime]),
     vol.Required("excluded"): bool,
 }
+INCLUDE_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/include",
+    vol.Required(ENTRY_ID): str,
+    vol.Required("start_times"): vol.All(cv.ensure_list, [cv.datetime]),
+}
 DETECT_SCHEMA: dict[Any, Any] = {
     vol.Required("type"): f"{COMMAND_PREFIX}cycles/detect",
     vol.Required(ENTRY_ID): str,
@@ -108,6 +113,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_get_slopes,
         ws_get_preheats,
         ws_set_cycles_excluded,
+        ws_include_cycles,
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
         ws_set_learning_mode,
@@ -264,6 +270,23 @@ async def ws_set_cycles_excluded(
     connection.send_result(msg["id"], {"changed": changed})
 
 
+@websocket_api.websocket_command(INCLUDE_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_coordinator
+async def ws_include_cycles(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    coordinator: HeatingApplication,
+) -> None:
+    """Learn from cycles that are left out, then relearn (#310)."""
+    assert coordinator.cycle_exclusions is not None
+    start_times = [dt_util.as_utc(start_time) for start_time in msg["start_times"]]
+    changed = await coordinator.cycle_exclusions.include(start_times)
+    connection.send_result(msg["id"], {"changed": changed})
+
+
 @websocket_api.websocket_command(_entry_schema("cycles/exclude_outdated"))
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -386,6 +409,7 @@ def serialize_cycles(insight: CyclesInsight) -> dict[str, Any]:
 
     return {
         "retention_days": insight.retention_days,
+        "warming_limit": _rounded(insight.warming_limit_per_hour),
         "cycles": [serialize_cycle(cycle) for cycle in insight.cycles],
         "summary": {
             "total": len(insight.cycles),
@@ -437,6 +461,8 @@ def serialize_summary(summary: DetectionSummary) -> dict[str, Any]:
 
 def serialize_cycle(insight: CycleInsight) -> dict[str, Any]:
     """Translate one cycle and what learning makes of it into JSON."""
+    from ..domain.services.learning_cycle_filter import automatic_verdict, can_be_included
+
     cycle = insight.cycle
     return {
         "id": _iso(cycle.start_time),
@@ -445,7 +471,9 @@ def serialize_cycle(insight: CycleInsight) -> dict[str, Any]:
         "learning": {
             "used": insight.verdict.value == "used",
             "reason": insight.verdict.value,
+            "can_be_included": can_be_included(cycle),
         },
+        "kept_despite": automatic_verdict(cycle).value if cycle.kept else None,
         "excluded": cycle.excluded,
         "exclusion_reason": insight.exclusion_reason.value if insight.exclusion_reason else None,
         "outdated_format": insight.outdated_format,
@@ -476,6 +504,7 @@ def _cycle_values(cycle: HeatingCycle) -> dict[str, Any]:
         "heating_phase_start_temp": _rounded(cycle.heating_phase_start_temp, 2),
         "heating_phase_end": _iso(cycle.heating_phase_end_time),
         "heating_phase_end_temp": _rounded(cycle.heating_phase_end_temp, 2),
+        "warming_peak": _rounded(cycle.warming_peak.per_hour) if cycle.warming_peak else None,
         "fit": _fit_values(cycle),
     }
 

@@ -805,6 +805,7 @@ async def test_the_fit_and_verdict_of_a_rise_fit_cycle_survive_serialization(
 
     from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
         RiseVerdict,
+        WarmingPeak,
     )
     from tests.unit.domain.fixtures import make_rise_fit
 
@@ -812,12 +813,14 @@ async def test_the_fit_and_verdict_of_a_rise_fit_cycle_survive_serialization(
         create_test_heating_cycle(device_id, base_time),
         fit=make_rise_fit(plateau_minutes=95.0, pre_slope_per_hour=-0.1),
         identification_verdict=RiseVerdict.NOT_IDENTIFIABLE,
+        warming_peak=WarmingPeak(gain=0.4, sensor_step=0.1),
     )
 
     restored = cache._deserialize_heating_cycle(cache._serialize_heating_cycle(cycle))
 
     assert restored.fit == cycle.fit
     assert restored.identification_verdict is RiseVerdict.NOT_IDENTIFIABLE
+    assert restored.warming_peak == cycle.warming_peak
 
 
 @pytest.mark.asyncio

@@ -9,6 +9,11 @@ from typing import TYPE_CHECKING
 
 from ...domain.services.cycle_exclusion_policy import exclusion_key
 from ...domain.services.cycle_record_format import is_outdated_cycle_record
+from ...domain.services.learning_cycle_filter import (
+    CycleLearningVerdict,
+    automatic_verdict,
+    can_be_included,
+)
 from ...domain.value_objects.cycle_exclusion import CycleExclusion, CycleExclusionReason
 
 if TYPE_CHECKING:
@@ -74,6 +79,38 @@ class ManageCycleExclusionsUseCase:
             changed,
             self._device_id,
         )
+        await self._relearn_if(changed)
+        return changed
+
+    async def include(self, start_times: Iterable[datetime]) -> int:
+        """Learn from cycles that are left out, by the user or by IHP (#310).
+
+        The user's exclusion is removed; a cycle IHP would still leave out by itself is kept.
+        Start times of unknown cycles, of cycles already learned from and of cycles without a
+        positive slope are ignored.
+
+        Args:
+            start_times: Start times of the cycles, timezone-aware.
+
+        Returns:
+            How many cycles are learned from in addition.
+        """
+        keys = {exclusion_key(start_time) for start_time in start_times}
+        cycles = {
+            exclusion_key(cycle.start_time): cycle
+            for cycle in await self._heating_cycle_manager.get_stored_cycles()
+            if exclusion_key(cycle.start_time) in keys and can_be_included(cycle)
+        }
+        kept = [
+            CycleExclusion(key, CycleExclusionReason.KEPT)
+            for key, cycle in cycles.items()
+            if automatic_verdict(cycle) is not CycleLearningVerdict.USED
+        ]
+        changed = await self._exclusion_storage.add_exclusions(self._device_id, kept)
+        changed += await self._exclusion_storage.remove_exclusions(
+            self._device_id, cycles.keys() - {decision.start_time for decision in kept}
+        )
+        _LOGGER.info("Learning from %d more cycle(s) for device %s", changed, self._device_id)
         await self._relearn_if(changed)
         return changed
 

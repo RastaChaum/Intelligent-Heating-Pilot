@@ -139,7 +139,14 @@ Answer: 1.5 hours (3 ÷ 2 = 1.5)
 
 ## 🔍 Heating Cycle Detection
 
-A **heating cycle** is a period when your room is actively heating. IHP uses specific rules to identify when a cycle starts and stops.
+A **heating cycle** is a period when your room is actively heating.
+
+IHP learns from the **rise fit** by default: each cycle starts with a heating demand (the target
+raised, the heating switched back on), follows the room until it holds its target, and fits the
+dead time and the heating slope on the whole rise, so one noisy reading does not decide them.
+See [Comparing the detection modes](CARD.md#comparing-the-detection-modes).
+
+The rules below describe the **thresholds** mode, which you can still choose in the card.
 
 ### What Triggers a Heating Cycle Start?
 

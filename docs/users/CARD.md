@@ -93,13 +93,14 @@ hour nearest to its end, exactly as IHP learns it.
 
 Move the pointer over an hour to read its slope and its cycles. **Click an hour** to list,
 below, every cycle learned under it, whatever its date, used or not: the cycles that make
-its slope, or the ones that got it rejected. Click it again, or **Back to the period
-shown**, to go back. This chart also opens full screen.
+its slope, or the ones that got it rejected. Click it again, or **Period shown**, to
+go back. This chart also opens full screen.
 
 ### Heating cycles
 
-The cycles of the period the timeline shows, newest first; **Show all** lists every stored
-cycle, and clicking an hour of the slopes chart lists that hour's. For each: start, duration, start and end temperatures, target,
+Newest first. **Period shown** lists the cycles of the period the timeline shows; **Whole
+history** lists every cycle IHP keeps, whatever the timeline shows. Clicking an hour of the
+slopes chart lists that hour's. For each: start, duration, start and end temperatures, target,
 heating slope, dead time, outdoor temperature, and whether IHP learns from it. When it does
 not, the card says why:
 
@@ -114,6 +115,7 @@ not, the card says why:
 | Too slow for the former rule | A cycle stored in an older format, slower than 0.2 °C/h. |
 | No clear rise in the temperature | *Rise fit* only: the fitted rise does not describe the readings well enough. |
 | Slope far above the other cycles | *Rise fit* only: more than three times the median slope of the period. |
+| Warmed abnormally fast | *Rise fit* only: at one point the room warmed far faster than in its other cycles (see below). |
 
 A thermostat driven by TPI often holds the room a few tenths below its target with short
 heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP names it a
@@ -122,6 +124,19 @@ heating pulses. Each pulse can start a cycle that has nothing to preheat: IHP na
 the **Regulation (N)** filter, shown when there are some, lists them. A cycle whose room
 warmed up is never a regulation cycle, however close to the target it started. Many of them
 may mean your thermostat settles below its target: see its TPI settings.
+
+A shower or an oven warms a room faster than its heater does. For each *rise fit* cycle, IHP
+measures the **fastest 15 minutes** and compares them with those of the room's other cycles.
+The limit is the median of the room plus 3.5 times the usual spread around it, and at least
+two steps of your sensor above the median. A cycle above the limit is shown as **Warmed
+abnormally fast** and is not learned from; its details give its speed and the room's limit.
+
+- The check starts once the room has 8 cycles IHP can learn from.
+- Cycles you exclude do not count in what is usual for the room. If showers happen during most
+  preheats, exclude those cycles by hand so that IHP can tell them apart.
+- If the cycle was a normal one, open it and choose **Include in learning**.
+- Heat that comes slowly, such as the sun, is not detected.
+- Cycles stored before this check have no speed: **Learn again from the history** measures them.
 
 Open a cycle to see its temperature curve (dead time shaded, measured slope dotted, target
 dashed; move the pointer over it to read the temperature), all its values and the slope of the hour it is learned under. When the recorder no
@@ -135,8 +150,8 @@ IHP can find heating cycles in more than one way. The **Cycles** switch above th
 chooses what it shows:
 
 - **Learned**: the cycles IHP stored and learns from (the default).
-- **Thresholds**: the cycles found live, on the period the timeline shows, the way IHP learns
-  today: the dead time ends at the first reading 0.2 °C above the start.
+- **Thresholds**: the cycles found live, on the period the timeline shows, with the former
+  detection: the dead time ends at the first reading 0.2 °C above the start.
 - **Rise fit**: the cycles found live by anchoring each rise on the start of the heating demand
   and fitting the dead time and the slope on the whole rise, so one noisy reading does not
   decide them. A load shedding of up to 15 minutes is left out of the heating time; a longer
@@ -156,7 +171,7 @@ Nothing is stored and learning does not change: cycles found live cannot be excl
 
 ### Choosing the mode IHP learns from
 
-The **Learned** button names the mode IHP learns from (the thresholds until you choose).
+The **Learned** button names the mode IHP learns from (the rise fit until you choose).
 The comparison also shows, for each mode, the preheats IHP drove while learning from it, its
 prediction confidence over them and their typical arrival (negative is early, positive late):
 the way to tell which mode gets your room warm on time.
@@ -170,13 +185,19 @@ other mode to go back.
 
 ![Detection modes compared](images/card-compare-en.png)
 
-## Excluding a cycle
+## Excluding or including a cycle
 
 A shower, an oven or a window left open can make a cycle much faster or slower than your
 room really is. Open the cycle and choose **Exclude from learning**: IHP learns its slopes
-and dead time again right away, without that cycle. **Learn from it again** undoes it.
+and dead time again right away, without that cycle.
 
-An exclusion survives a restart, the daily extraction of cycles and a learning reset: IHP
+The details of a cycle that is not learned from offer **Include in learning** instead, whether
+you excluded it or IHP left it out (disturbed, no clear rise, warmed abnormally fast…). IHP
+then learns from it, and the details recall why it would have left it out. A cycle without a
+heating slope has nothing to learn, so it cannot be included. Only administrators can change
+what IHP learns from.
+
+Your choice survives a restart, the daily extraction of cycles and a learning reset: IHP
 keeps it apart from the cycles and applies it whenever it learns. If you exclude the only
 cycle of an hour, that hour uses the global slope. If no cycle is left to learn from, the
 slopes go back to their default and the dead time to the **Initial Dead Time** setting.
@@ -242,6 +263,7 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
 | `preheats` | `entry_id` | the preheat IHP is driving, if any, the measured arrivals (with the learning mode of each), the prediction confidence and `confidence_by_mode` |
 | `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
+| `cycles/include` | `entry_id`, `start_times` | how many more cycles are learned from (administrators only) |
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 | `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |

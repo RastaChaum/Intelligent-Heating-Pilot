@@ -13,22 +13,27 @@ class CycleExclusionReason(Enum):
     The reason matters after the exclusion was made: a cycle excluded because it was stored
     in an older format is learned from again once it is stored in the current format, while
     a cycle the user found disturbed stays excluded however often it is re-extracted.
+
+    ``KEPT`` is the opposite decision: the user learns from a cycle IHP would leave out
+    (#310). It is stored with the exclusions so that a cycle has one decision at most:
+    excluding a kept cycle replaces it, and the other way round.
     """
 
     USER = "user"
     OUTDATED_FORMAT = "outdated_format"
+    KEPT = "kept"
 
 
 @dataclass(frozen=True)
 class CycleExclusion:
-    """One cycle the user does not want IHP to learn from.
+    """One cycle the user decided whether IHP learns from.
 
     A cycle is identified by its start time: cycles are re-extracted from the recorder and
     rewritten, so nothing else about them is stable.
 
     Attributes:
-        start_time: Start of the excluded cycle, timezone-aware.
-        reason: Why the cycle was excluded.
+        start_time: Start of the cycle, timezone-aware.
+        reason: Why the cycle was excluded, or that it is kept.
     """
 
     start_time: datetime

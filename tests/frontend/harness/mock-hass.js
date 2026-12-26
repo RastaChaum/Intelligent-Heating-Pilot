@@ -82,7 +82,9 @@ function buildCycles(raw, now, slots) {
     const disturbed = !legacy && index === raw.length - 6;
     const outdoor = c.outdoor.reduce((a, b) => a + b, 0) / c.outdoor.length;
     let reason = "used";
+    const shower = !legacy && index === raw.length - 2;
     if (disturbed) reason = "disturbed";
+    else if (shower) reason = "abnormal_warming";
     else if (slope <= 0) reason = "no_heating_slope";
     return {
       id: new Date(c.start).toISOString(),
@@ -100,6 +102,7 @@ function buildCycles(raw, now, slots) {
       disturbed: legacy ? null : disturbed,
       heating_phase_observed: legacy ? null : true,
       scheduled_slot_time: late ? new Date(late.slot).toISOString() : null,
+      warming_peak: legacy ? null : shower ? 6.4 : 1.2,
       plateau_start_time: null,
       plateau_start_temp: null,
       heating_phase_start: new Date(phaseStart).toISOString(),
@@ -107,7 +110,8 @@ function buildCycles(raw, now, slots) {
       heating_phase_end: new Date(c.end).toISOString(),
       heating_phase_end_temp: c.endTemp,
       contextual_hour: contextualHourOf(late ? late.slot : c.end),
-      learning: { used: reason === "used", reason },
+      learning: { used: reason === "used", reason, can_be_included: reason !== "used" },
+      kept_despite: null,
       excluded: false,
       exclusion_reason: null,
       outdated_format: legacy,
@@ -277,6 +281,7 @@ export function createMockHass({ language = "en", admin = true } = {}) {
     "intelligent_heating_pilot/instances": () => ({ instances: [instance] }),
     "intelligent_heating_pilot/cycles": () => ({
       retention_days: 30,
+      warming_limit: 2.4,
       cycles: model.cycles,
       summary: summary(),
       history_start: new Date(Date.now() - 2 * 86400000).toISOString(),
@@ -343,6 +348,16 @@ export function createMockHass({ language = "en", admin = true } = {}) {
       }
       relearn(model);
       return { changed };
+    },
+    "intelligent_heating_pilot/cycles/include": (msg) => {
+      const included = model.cycles.filter((c) => msg.start_times.includes(c.id) && c.learning.can_be_included);
+      for (const c of included) {
+        c.kept_despite = c.excluded ? null : c.learning.reason;
+        c.excluded = false;
+        c.exclusion_reason = null;
+        c.learning = { used: true, reason: "used", can_be_included: false };
+      }
+      return { changed: included.length };
     },
     "intelligent_heating_pilot/cycles/exclude_outdated": () => {
       let excludedCount = 0;

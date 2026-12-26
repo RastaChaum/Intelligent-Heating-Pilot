@@ -44,6 +44,8 @@ def exclusion_applies(exclusion: CycleExclusion, cycle: HeatingCycle) -> bool:
     Returns:
         True if the cycle must be left out of learning.
     """
+    if exclusion.reason is CycleExclusionReason.KEPT:
+        return False
     if exclusion.reason is CycleExclusionReason.OUTDATED_FORMAT:
         return is_outdated_cycle_record(cycle)
     return True
@@ -76,12 +78,15 @@ def apply_exclusions(
 
     Returns:
         The same cycles, in the same order, with ``excluded`` set where an exclusion
-        applies and cleared elsewhere.
+        applies and ``kept`` where the user keeps the cycle, cleared elsewhere.
     """
     index = index_exclusions(exclusions)
     marked: list[HeatingCycle] = []
     for cycle in cycles:
         exclusion = index.get(exclusion_key(cycle.start_time))
         excluded = exclusion is not None and exclusion_applies(exclusion, cycle)
-        marked.append(cycle if cycle.excluded == excluded else replace(cycle, excluded=excluded))
+        kept = exclusion is not None and exclusion.reason is CycleExclusionReason.KEPT
+        if (cycle.excluded, cycle.kept) != (excluded, kept):
+            cycle = replace(cycle, excluded=excluded, kept=kept)
+        marked.append(cycle)
     return marked

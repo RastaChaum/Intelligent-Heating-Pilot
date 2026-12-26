@@ -71,6 +71,36 @@ try {
 } finally {
   await browser.close();
 }
+// On a phone, the buttons of the details stay above the system navigation bar and the details
+// open again after the page was left while they were shown
+{
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+  page.on("pageerror", (err) => problems.push(`phone details: ${err.message}`));
+  await page.goto(`${base}?lang=fr&width=370`);
+  await page.waitForFunction(() => window.ihpCard?.shadowRoot?.querySelector("section table, section ul.cycles"));
+  const open = () => page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#cycles tr.row, #cycles ul.cycles li [data-action], #cycles ul.cycles li").click());
+  const shown = () => page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#details").matches(":modal"));
+  await open();
+  await page.waitForTimeout(400);
+  const gap = await page.evaluate(() => {
+    const buttons = [...window.ihpCard.shadowRoot.querySelectorAll("#details .actions button")];
+    return window.innerHeight - Math.max(...buttons.map((b) => b.getBoundingClientRect().bottom));
+  });
+  if (gap < 48) problems.push(`phone details: the buttons end ${gap}px above the bottom, under a 48px navigation bar`);
+  if (process.env.IHP_PHONE_SHOT) await page.screenshot({ path: process.env.IHP_PHONE_SHOT });
+  await page.evaluate(() => {
+    const parent = window.ihpCard.parentNode;
+    window.ihpCard.remove();
+    parent.append(window.ihpCard);
+  });
+  await page.waitForTimeout(200);
+  if (await page.evaluate(() => window.ihpCard.shadowRoot.querySelector("#details").open)) problems.push("phone details: still open after leaving the page");
+  await open();
+  await page.waitForTimeout(300);
+  if (!(await shown())) problems.push("phone details: they do not open again after leaving the page");
+  await browser.close();
+}
 // Excluding the cycles stored in an older format takes one click and relearns
 {
   const checkBrowser = await chromium.launch();
@@ -108,7 +138,21 @@ try {
   const rows = () => card(page, () => window.ihpCard.shadowRoot.querySelectorAll("#cycles tr.row").length);
   const inPeriod = await rows();
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="all"]').click());
-  expect((await rows()) > inPeriod, "cycles: showing all did not list more cycles than the period");
+  expect((await rows()) > inPeriod, "cycles: the whole history did not list more cycles than the period");
+  const pressed = await card(page, () =>
+    [...window.ihpCard.shadowRoot.querySelectorAll('[data-action="scope"][aria-pressed="true"]')].map((b) => b.innerText));
+  expect(pressed.join() === "Whole history", `cycles: the scope shown is ${pressed}`);
+  await card(page, () => [...window.ihpCard.shadowRoot.querySelectorAll("#cycles tr.row")]
+    .find((r) => r.innerText.includes("Warmed abnormally fast"))?.click());
+  const peak = await card(page, () => window.ihpCard.shadowRoot.querySelector("#details dl.values")?.innerText || "");
+  expect(peak.includes("Limit of the room"), `abnormal warming: the details do not give the limit (${peak})`);
+  if (process.env.IHP_ANOMALY_SHOT) await page.screenshot({ path: process.env.IHP_ANOMALY_SHOT });
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('#details [data-action="include"]').click());
+  await page.waitForFunction(() => /You chose to learn/.test(window.ihpCard.shadowRoot.querySelector("#details").innerText), null, { timeout: 5000 })
+    .catch(() => problems.push("abnormal warming: including it did not change the cycle"));
+  expect(!(await card(page, () => !!window.ihpCard.shadowRoot.querySelector('#details [data-action="include"]'))), "abnormal warming: the button is still offered");
+  expect(await card(page, () => !!window.ihpCard.shadowRoot.querySelector('#details [data-action="exclude"]')), "included cycle: it cannot be excluded");
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('#details [data-action="close-dialog"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="period"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="nav"][data-direction="-1"]').click());
   await page.waitForFunction(() => window.ihpCard._anchor && window.ihpCard._data.history);

@@ -13,7 +13,7 @@ from enum import Enum
 from typing import Any
 
 from ..constants import ARRIVAL_MAX_READINGS
-from .cycle_detection_mode import DEFAULT_LEARNING_DETECTION_MODE, CycleDetectionMode
+from .cycle_detection_mode import UNRECORDED_DETECTION_MODE, CycleDetectionMode
 
 
 def _require_aware(*moments: datetime) -> None:
@@ -94,7 +94,7 @@ class ArrivalObservation:
     started_at: datetime
     readings: tuple[TemperatureReading, ...] = ()
     exclusion: ArrivalExclusionReason | None = None
-    learning_mode: CycleDetectionMode = DEFAULT_LEARNING_DETECTION_MODE
+    learning_mode: CycleDetectionMode = UNRECORDED_DETECTION_MODE
 
     def __post_init__(self) -> None:
         """Validate the observation.
@@ -167,7 +167,7 @@ class PreheatOutcome:
     slope: float | None
     tolerance_minutes: float
     exclusion: ArrivalExclusionReason | None = None
-    learning_mode: CycleDetectionMode = DEFAULT_LEARNING_DETECTION_MODE
+    learning_mode: CycleDetectionMode = UNRECORDED_DETECTION_MODE
 
     def __post_init__(self) -> None:
         """Validate the outcome.

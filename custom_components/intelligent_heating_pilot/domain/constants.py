@@ -87,8 +87,21 @@ RISE_MIN_AMPLITUDE_C = 0.2
 # Lower bound of the residual level when comparing models: a staircase of rounded readings can
 # be fitted almost exactly, which would make the log-likelihood diverge.
 RISE_RMSE_FLOOR_C = 0.02
+# Heat from another source (#310): the most a room gains within this window during a cycle is
+# compared with its other cycles.
+WARMING_PEAK_WINDOW_MINUTES = 15
+# A peak is abnormal above median + this many robust standard deviations (Iglewicz and Hoaglin's
+# usual cut-off). The scale makes the median absolute deviation (MAD) estimate a standard
+# deviation.
+WARMING_ANOMALY_DEVIATIONS = 3.5
+MAD_TO_STANDARD_DEVIATION = 1.4826
+# Readings are rounded, so a gain is only known to within two sensor steps: a peak closer than
+# that to the median is never abnormal, even when every other cycle has the same one.
+WARMING_ANOMALY_MIN_STEPS = 2
+# Fewer learnable cycles do not tell what is usual for the room.
+WARMING_ANOMALY_MIN_REFERENCES = 8
 # A slope this many times the reference slope is implausible: heat from the sun or cooking
-# inflated it (until #310 removes it). The reference needs this many learnable rises.
+# inflated it. The reference needs this many learnable rises.
 RISE_IMPLAUSIBLE_SLOPE_RATIO = 3.0
 RISE_PLAUSIBILITY_MIN_REFERENCES = 3
 

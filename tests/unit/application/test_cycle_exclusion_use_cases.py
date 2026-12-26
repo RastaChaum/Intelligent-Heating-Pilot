@@ -5,7 +5,9 @@ Edge cases only; the user-visible behavior is in tests/features/cycle_exclusion.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -20,6 +22,10 @@ from custom_components.intelligent_heating_pilot.domain.value_objects import (
     HeatingCycle,
     PreheatRecord,
     SlotAction,
+)
+from custom_components.intelligent_heating_pilot.domain.value_objects.heating_rise import (
+    RiseVerdict,
+    WarmingPeak,
 )
 from tests.cycle_exclusion_stack import DEVICE_ID, build_learning_stack
 
@@ -241,3 +247,117 @@ class TestDeadTimeAndPruning:
         await stack.heating_cycle_manager._prune_and_relearn(stack.cycle_storage)  # type: ignore[arg-type]
 
         assert stack.lhs_storage.dead_time == pytest.approx(25.0)
+
+
+class TestAbnormalWarming:
+    """A shower during a preheat is found among every stored cycle (#310)."""
+
+    @staticmethod
+    def _bathroom() -> list[HeatingCycle]:
+        cycles = [(_cycle(day), 0.3) for day in range(8)] + [(_cycle(8, rise=4.0), 1.5)]
+        return [
+            replace(
+                cycle,
+                identification_verdict=RiseVerdict.LEARNABLE,
+                warming_peak=WarmingPeak(gain, 0.1),
+            )
+            for cycle, gain in cycles
+        ]
+
+    async def test_it_is_not_learned_from_and_the_card_says_why(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        await stack.relearn()
+
+        insight = await stack.insights.get_cycles()
+
+        assert insight.cycles[-1].verdict is CycleLearningVerdict.ABNORMAL_WARMING
+        assert insight.count(CycleLearningVerdict.USED) == 8
+        assert insight.warming_limit_per_hour == pytest.approx(2.0)
+        assert await stack.lhs_manager.get_global_lhs() == pytest.approx(1.0)
+
+    async def test_a_window_is_judged_against_the_whole_history(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        last = DAY + timedelta(days=8)
+
+        [cycle] = await stack.heating_cycle_manager.get_cycles_for_window(DEVICE_ID, last, last)
+
+        assert cycle.abnormal_warming
+
+    async def test_the_user_can_still_exclude_a_cycle_by_hand(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+
+        await stack.exclusions.set_excluded([DAY], True)
+
+        verdicts = [c.verdict for c in (await stack.insights.get_cycles()).cycles]
+        assert verdicts[0] is CycleLearningVerdict.EXCLUDED
+
+    async def test_the_user_can_include_it(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+
+        assert await stack.exclusions.include([shower]) == 1
+        assert await stack.exclusions.include([shower]) == 0
+
+        insight = await stack.insights.get_cycles()
+        assert insight.cycles[-1].verdict is CycleLearningVerdict.USED
+        assert insight.cycles[-1].cycle.kept
+        assert insight.cycles[-1].exclusion_reason is None
+        assert await stack.lhs_manager.get_global_lhs() == pytest.approx(10 / 9)
+        stack.on_learning_changed.assert_awaited_once()
+
+    async def test_excluding_a_kept_cycle_reverses_the_decision(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+        await stack.exclusions.include([shower])
+
+        await stack.exclusions.set_excluded([shower], True)
+        excluded = (await stack.insights.get_cycles()).cycles[-1].verdict
+        await stack.exclusions.set_excluded([shower], False)
+        restored = (await stack.insights.get_cycles()).cycles[-1].verdict
+
+        assert excluded is CycleLearningVerdict.EXCLUDED
+        assert restored is CycleLearningVerdict.ABNORMAL_WARMING
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"identification_verdict": RiseVerdict.NOT_IDENTIFIABLE},
+            {"identification_verdict": RiseVerdict.DISTURBED, "disturbed": True},
+            {"identification_verdict": None, "disturbed": True},
+        ],
+    )
+    async def test_any_cycle_ihp_leaves_out_can_be_included(self, changes: dict[str, Any]) -> None:
+        *usual, shower = self._bathroom()
+        stack = build_learning_stack([*usual, replace(shower, **changes)])
+
+        assert await stack.exclusions.include([shower.start_time]) == 1
+
+        last = (await stack.insights.get_cycles()).cycles[-1]
+        assert last.verdict is CycleLearningVerdict.USED
+        assert last.cycle.kept
+
+    async def test_including_a_usual_cycle_only_removes_its_exclusion(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        await stack.exclusions.set_excluded([DAY], True)
+
+        assert await stack.exclusions.include([DAY]) == 1
+
+        assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()
+
+    async def test_including_a_cycle_both_excluded_and_abnormal_keeps_it(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+        await stack.exclusions.set_excluded([shower], True)
+
+        assert await stack.exclusions.include([shower]) == 1
+
+        last = (await stack.insights.get_cycles()).cycles[-1]
+        assert last.verdict is CycleLearningVerdict.USED
+
+    async def test_a_cycle_without_a_slope_or_already_used_is_not_included(self) -> None:
+        *usual, shower = self._bathroom()
+        flat = replace(shower, end_temp=shower.start_temp, disturbed=True)
+        stack = build_learning_stack([*usual, flat])
+
+        assert await stack.exclusions.include([DAY, flat.start_time]) == 0
+        assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()

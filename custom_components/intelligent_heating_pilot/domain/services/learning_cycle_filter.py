@@ -41,6 +41,7 @@ class CycleLearningVerdict(Enum):
     LEGACY_TOO_SLOW = "legacy_too_slow"
     NOT_IDENTIFIABLE = "not_identifiable"
     IMPLAUSIBLE_SLOPE = "implausible_slope"
+    ABNORMAL_WARMING = "abnormal_warming"
 
 
 # Verdict of a cycle detected from the temperature response, by the verdict of its rise (#351)
@@ -83,7 +84,10 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
     were disturbed by safety mode (#223), and nothing else tells them apart. A regulation
     pulse is named before the missing heating phase it shares with other cycles, so the
     card can hide it (#345); a disturbance stays the more important reason. A cycle detected
-    from the temperature response carries the verdict of its rise (#351).
+    from the temperature response carries the verdict of its rise (#351), unless it warmed
+    far faster than the other cycles of the room (#310): that also names why a rise bent by a
+    shower is not identifiable. A cycle the user keeps is learned from whatever IHP makes of
+    it, as long as it has a slope to learn.
 
     Args:
         cycle: The heating cycle to check.
@@ -93,8 +97,25 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
     """
     if cycle.excluded:
         return CycleLearningVerdict.EXCLUDED
+    if cycle.kept and cycle.avg_heating_slope > 0:
+        return CycleLearningVerdict.USED
+    return automatic_verdict(cycle)
+
+
+def automatic_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
+    """What IHP makes of a cycle, whatever the user decided about it.
+
+    Args:
+        cycle: The heating cycle to check.
+
+    Returns:
+        USED if IHP would learn from the cycle by itself, else the first reason it would not.
+    """
     if cycle.identification_verdict is not None:
-        return _RISE_VERDICTS[cycle.identification_verdict]
+        verdict = _RISE_VERDICTS[cycle.identification_verdict]
+        if cycle.abnormal_warming and verdict is not CycleLearningVerdict.DISTURBED:
+            return CycleLearningVerdict.ABNORMAL_WARMING
+        return verdict
     if not cycle.has_learning_status:
         if cycle.avg_heating_slope >= LEGACY_MINIMUM_REALISTIC_LHS:
             return CycleLearningVerdict.USED
@@ -108,6 +129,15 @@ def learning_verdict(cycle: HeatingCycle) -> CycleLearningVerdict:
     if cycle.avg_heating_slope <= 0:
         return CycleLearningVerdict.NO_HEATING_SLOPE
     return CycleLearningVerdict.USED
+
+
+def can_be_included(cycle: HeatingCycle) -> bool:
+    """Whether the user can have a cycle that is left out learned from.
+
+    Any cycle with a positive slope: without one there is nothing to learn, and averaging it
+    would only distort the room's slope.
+    """
+    return cycle.avg_heating_slope > 0 and not is_learnable_cycle(cycle)
 
 
 def is_learnable_cycle(cycle: HeatingCycle) -> bool:

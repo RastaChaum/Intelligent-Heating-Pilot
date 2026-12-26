@@ -18,5 +18,8 @@ class CycleDetectionMode(Enum):
     RISE_FIT = "rise_fit"
 
 
-# The mode a device learns from until its user chooses another one (#351)
-DEFAULT_LEARNING_DETECTION_MODE = CycleDetectionMode.THRESHOLDS
+# The mode a device learns from until its user chooses another one (#351, #353)
+DEFAULT_LEARNING_DETECTION_MODE = CycleDetectionMode.RISE_FIT
+
+# The mode of the preheats recorded before each one named its mode: the only one that drove then
+UNRECORDED_DETECTION_MODE = CycleDetectionMode.THRESHOLDS
