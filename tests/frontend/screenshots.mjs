@@ -117,6 +117,10 @@ try {
   const peak = await card(page, () => window.ihpCard.shadowRoot.querySelector("#details dl.values")?.innerText || "");
   expect(peak.includes("Limit of the room"), `abnormal warming: the details do not give the limit (${peak})`);
   if (process.env.IHP_ANOMALY_SHOT) await page.screenshot({ path: process.env.IHP_ANOMALY_SHOT });
+  await card(page, () => window.ihpCard.shadowRoot.querySelector('#details [data-action="learn-anyway"]').click());
+  await page.waitForFunction(() => /You chose to learn/.test(window.ihpCard.shadowRoot.querySelector("#details").innerText), null, { timeout: 5000 })
+    .catch(() => problems.push("abnormal warming: learning anyway did not change the cycle"));
+  expect(!(await card(page, () => !!window.ihpCard.shadowRoot.querySelector('#details [data-action="learn-anyway"]'))), "abnormal warming: the button is still offered");
   await card(page, () => window.ihpCard.shadowRoot.querySelector('#details [data-action="close-dialog"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="scope"][data-scope="period"]').click());
   await card(page, () => window.ihpCard.shadowRoot.querySelector('[data-action="nav"][data-direction="-1"]').click());

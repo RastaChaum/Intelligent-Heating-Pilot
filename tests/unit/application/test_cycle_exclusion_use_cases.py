@@ -289,3 +289,40 @@ class TestAbnormalWarming:
 
         verdicts = [c.verdict for c in (await stack.insights.get_cycles()).cycles]
         assert verdicts[0] is CycleLearningVerdict.EXCLUDED
+
+    async def test_the_user_can_learn_from_it_anyway(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+
+        assert await stack.exclusions.learn_anyway([shower]) == 1
+        assert await stack.exclusions.learn_anyway([shower]) == 0
+
+        insight = await stack.insights.get_cycles()
+        assert insight.cycles[-1].verdict is CycleLearningVerdict.USED
+        assert insight.cycles[-1].cycle.warming_kept
+        assert insight.cycles[-1].exclusion_reason is None
+        assert await stack.lhs_manager.get_global_lhs() == pytest.approx(10 / 9)
+        stack.on_learning_changed.assert_awaited_once()
+
+    async def test_excluding_a_kept_cycle_reverses_the_decision(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+        await stack.exclusions.learn_anyway([shower])
+
+        await stack.exclusions.set_excluded([shower], True)
+        excluded = (await stack.insights.get_cycles()).cycles[-1].verdict
+        await stack.exclusions.set_excluded([shower], False)
+        restored = (await stack.insights.get_cycles()).cycles[-1].verdict
+
+        assert excluded is CycleLearningVerdict.EXCLUDED
+        assert restored is CycleLearningVerdict.ABNORMAL_WARMING
+
+    async def test_only_a_cycle_ruled_out_by_its_warming_alone_can_be_kept(self) -> None:
+        *usual, shower = self._bathroom()
+        bent = replace(shower, identification_verdict=RiseVerdict.NOT_IDENTIFIABLE)
+        stack = build_learning_stack([*usual, bent])
+
+        changed = await stack.exclusions.learn_anyway([DAY, bent.start_time])
+
+        assert changed == 0
+        assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()

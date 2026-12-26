@@ -134,6 +134,9 @@ abnormally fast** and is not learned from; its details give its speed and the ro
 - The check starts once the room has 8 cycles IHP can learn from.
 - Cycles you exclude do not count in what is usual for the room. If showers happen during most
   preheats, exclude those cycles by hand so that IHP can tell them apart.
+- If the cycle was a normal one, open it and choose **Learn from it anyway** (administrators).
+  IHP remembers it like an exclusion; **Exclude from learning** reverses it. The button is
+  missing when the cycle has another problem, such as no clear rise to measure.
 - Heat that comes slowly, such as the sun, is not detected.
 - Cycles stored before this check have no speed: **Learn again from the history** measures them.
 
@@ -256,6 +259,7 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
 | `preheats` | `entry_id` | the preheat IHP is driving, if any, the measured arrivals (with the learning mode of each), the prediction confidence and `confidence_by_mode` |
 | `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
+| `cycles/learn_anyway` | `entry_id`, `start_times` | how many abnormally warmed cycles are now learned from (administrators only) |
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 | `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |

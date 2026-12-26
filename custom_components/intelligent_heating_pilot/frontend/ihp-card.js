@@ -14,6 +14,7 @@ import {
   getCycles,
   getPreheats,
   getSlopes,
+  learnAnyway,
   listInstances,
   relearn,
   setCyclesExcluded,
@@ -475,6 +476,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       source: () => this._setSource(target.dataset.source),
       "close-dialog": () => target.closest("dialog").close(),
       exclude: () => this._toggleCycles([target.dataset.id], true),
+      "learn-anyway": () => this._learnAnyway(target.dataset.id),
       include: () => this._toggleCycles([target.dataset.id], false),
       "exclude-outdated": () => this._excludeOutdated(),
       "include-outdated": () => this._includeOutdated(),
@@ -596,6 +598,15 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         changed
           ? t(excluded ? "toast.excluded" : "toast.included", { count: changed })
           : t("toast.nothing"),
+    );
+  }
+
+  /** Learn from a cycle left out for warming abnormally fast (#310). */
+  _learnAnyway(id) {
+    const t = this._t;
+    return this._runAction(
+      () => learnAnyway(this._hass, this._instance.entry_id, [id]),
+      ({ changed }) => (changed ? t("toast.included", { count: changed }) : t("toast.nothing")),
     );
   }
 
@@ -1350,6 +1361,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const notes = [t(`details.explain.${cycle.learning.reason}`, { hour: fmtHour(cycle.contextual_hour, lang) })];
     if (outdated) notes.push(t("details.outdated", { fields: this._missingText(cycle.missing_information) }));
     if (cycle.exclusion_reason === "outdated_format") notes.push(t("details.excluded_outdated"));
+    if (cycle.warming_kept && !cycle.excluded) notes.push(t("details.warming_kept"));
     const live = this._dialog.source && this._dialog.source !== "stored";
     if (live) notes.push(t("details.detected_live", { mode: t(`mode.${this._dialog.source}`) }));
     const toggle = live
@@ -1358,7 +1370,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ? `<span class="muted small">${esc(t("msg.admin_only"))}</span>`
       : cycle.excluded
         ? `<button class="action" data-action="include" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.include"))}</button>`
-        : `<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
+        : `${cycle.learning.can_be_kept ? `<button class="action primary" data-action="learn-anyway" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.learn_anyway"))}</button>` : ""}<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
     this._details.innerHTML = `<div class="content">
         <h3>${esc(t("details.title", { date: fmtDateTime(cycle.start_time, lang, tz) }))}</h3>
         ${this._chartBox("curve", curve)}

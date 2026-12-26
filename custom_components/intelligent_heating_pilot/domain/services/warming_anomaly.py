@@ -97,7 +97,8 @@ def mark_abnormal_warming(
     """Mark the cycles that warmed far faster than the others of the room.
 
     Args:
-        cycles: Cycles to mark, with the user's exclusions already applied.
+        cycles: Cycles to mark, with the user's decisions already applied: a cycle the user
+            keeps is never marked.
         references: Cycles telling what is usual for the room; ``cycles`` by default.
 
     Returns:
@@ -107,9 +108,23 @@ def mark_abnormal_warming(
     return [_marked(cycle, limit) for cycle in cycles]
 
 
+def can_be_kept(cycle: HeatingCycle) -> bool:
+    """Whether the user can learn from an abnormally warmed cycle anyway.
+
+    Only when its warming is all that rules it out: a rise that cannot be fitted, for one,
+    has no slope to learn.
+    """
+    return cycle.abnormal_warming and is_learnable_cycle(replace(cycle, abnormal_warming=False))
+
+
 def _marked(cycle: HeatingCycle, limit: float | None) -> HeatingCycle:
     peak = cycle.warming_peak
-    abnormal = limit is not None and peak is not None and peak.gain > limit + TEMP_FLOAT_TOLERANCE_C
+    abnormal = (
+        limit is not None
+        and peak is not None
+        and not cycle.warming_kept
+        and peak.gain > limit + TEMP_FLOAT_TOLERANCE_C
+    )
     if cycle.abnormal_warming == abnormal:
         return cycle
     return replace(cycle, abnormal_warming=abnormal)

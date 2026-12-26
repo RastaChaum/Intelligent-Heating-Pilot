@@ -110,7 +110,8 @@ function buildCycles(raw, now, slots) {
       heating_phase_end: new Date(c.end).toISOString(),
       heating_phase_end_temp: c.endTemp,
       contextual_hour: contextualHourOf(late ? late.slot : c.end),
-      learning: { used: reason === "used", reason },
+      learning: { used: reason === "used", reason, can_be_kept: shower },
+      warming_kept: false,
       excluded: false,
       exclusion_reason: null,
       outdated_format: legacy,
@@ -347,6 +348,14 @@ export function createMockHass({ language = "en", admin = true } = {}) {
       }
       relearn(model);
       return { changed };
+    },
+    "intelligent_heating_pilot/cycles/learn_anyway": (msg) => {
+      const kept = model.cycles.filter((c) => msg.start_times.includes(c.id) && c.learning.can_be_kept);
+      for (const c of kept) {
+        c.learning = { used: true, reason: "used", can_be_kept: false };
+        c.warming_kept = true;
+      }
+      return { changed: kept.length };
     },
     "intelligent_heating_pilot/cycles/exclude_outdated": () => {
       let excludedCount = 0;
