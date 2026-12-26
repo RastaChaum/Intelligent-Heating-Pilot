@@ -7,14 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **Read past days again from the recorder** (#352) – New WebSocket command `cycles/reextract` (administrators only), for devices that already lost cycles to the bug below. It reads up to 14 finished days again, stores the cycles that were missing and learns from them at once. The cycles already stored are kept, even if the recorder has purged these days since. In the card, **Read these days again** does it for the period shown. See the [card guide](docs/users/CARD.md#reading-days-again).
-
 ### Fixed
 
-- **Heating cycles are no longer lost when an extraction fails** (#352) – IHP remembers which days it has read and never reads them again. A day was marked as read even when its cycles could not be detected or saved, so an error that lasted a moment lost them for good, along with those of every other day read in the same batch. A day is now marked only once its cycles are saved, or once its history proves to be missing from the recorder. When a batch fails, its days are tried one by one, and those that still fail are read again by the daily refresh. Today is no longer marked before it is over, which could lose the evening's cycles after a restart. The log now names the device and the days concerned.
-- **No more "Logging error" when the confidence is unknown** (#352) – The anticipated start time sensor failed to log its update when the event carried no confidence.
+- **No more lost heating cycles** (#352) – A failed reading is retried, and the card can learn again from the history without losing older cycles.
 
 ## [0.9.0] - 2026-12-20
 

@@ -23,14 +23,16 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from ..application.use_cases.update_cache_data_use_case import LearningResetError
 from ..const import DOMAIN
 from ..domain.services.cycle_exclusion_policy import exclusion_key
 from ..domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ..domain.value_objects.heating import HeatingCycle
 from ..domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ..domain.value_objects.preheat_record import PreheatRecord
-from ..domain.value_objects.reextraction_report import ReextractionReport
+from ..domain.value_objects.relearn_scope import RelearnScope
 from .adapters.central_entry import is_central_entry
+from .recorder_queue import oldest_recorded_time
 
 if TYPE_CHECKING:
     from ..application.use_cases import (
@@ -81,11 +83,10 @@ SET_LEARNING_MODE_SCHEMA: dict[Any, Any] = {
     vol.Required("mode"): vol.In([mode.value for mode in CycleDetectionMode]),
 }
 
-REEXTRACT_SCHEMA: dict[Any, Any] = {
-    vol.Required("type"): f"{COMMAND_PREFIX}cycles/reextract",
+RELEARN_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/relearn",
     vol.Required(ENTRY_ID): str,
-    vol.Required("start_date"): cv.date,
-    vol.Required("end_date"): cv.date,
+    vol.Optional("forget", default=False): bool,
 }
 
 
@@ -110,7 +111,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
         ws_set_learning_mode,
-        ws_reextract_cycles,
+        ws_relearn,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -192,7 +193,14 @@ async def ws_get_cycles(
     """Return every stored cycle of an instance with its learning verdict."""
     assert coordinator.learning_insights is not None  # checked by _with_coordinator
     insight = await coordinator.learning_insights.get_cycles()
-    connection.send_result(msg["id"], serialize_cycles(insight))
+    history_start = oldest_recorded_time(hass)
+    connection.send_result(
+        msg["id"],
+        {
+            **serialize_cycles(insight),
+            "history_start": history_start.isoformat() if history_start else None,
+        },
+    )
 
 
 @websocket_api.websocket_command(_entry_schema("slopes"))
@@ -319,26 +327,24 @@ async def ws_set_learning_mode(
     )
 
 
-@websocket_api.websocket_command(REEXTRACT_SCHEMA)
+@websocket_api.websocket_command(RELEARN_SCHEMA)
 @websocket_api.require_admin
 @websocket_api.async_response
 @_with_coordinator
-async def ws_reextract_cycles(
+async def ws_relearn(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     coordinator: HeatingApplication,
 ) -> None:
-    """Read past days again from the recorder and store the cycles that were missing (#352)."""
+    """Learn again from the recorder, keeping or forgetting what it no longer has (#352)."""
+    scope = RelearnScope.EVERYTHING if msg["forget"] else RelearnScope.HISTORY
     try:
-        report = await coordinator.async_reextract_cycles(msg["start_date"], msg["end_date"])
-    except ValueError as err:
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
-        return
-    except RuntimeError as err:
+        await coordinator.async_relearn(scope)
+    except LearningResetError as err:
         connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
         return
-    connection.send_result(msg["id"], serialize_reextraction(report))
+    connection.send_result(msg["id"], {"forgotten": msg["forget"]})
 
 
 # ---------------------------------------------------------------------------
@@ -484,17 +490,6 @@ def _fit_values(cycle: HeatingCycle) -> dict[str, Any] | None:
         "rmse": _rounded(fit.rmse),
         "r_squared": _rounded(fit.r_squared),
         "points": fit.grid_points,
-    }
-
-
-def serialize_reextraction(report: ReextractionReport) -> dict[str, Any]:
-    """Translate the outcome of a requested re-extraction into JSON."""
-    return {
-        "start_date": report.start_date.isoformat(),
-        "end_date": report.end_date.isoformat(),
-        "found": report.cycles_found,
-        "added": report.cycles_added,
-        "failed_days": [day.isoformat() for day in report.failed_days],
     }
 
 

@@ -197,26 +197,26 @@ The card marks them **Older format** and, above the table, counts them and lists
 miss. **Exclude these cycles** excludes all of them at once, and IHP learns again from the
 others. Use the **Older format** filter to look at them first.
 
-An exclusion made this way lasts as long as the cycle stays in the older format. Excluding
-is the gentle option: a learning reset forgets every stored cycle and reads again only those
-still in the recorder (10 days by default), in the current format, which are then learned
-from again. Without a reset, the excluded cycles stay excluded until they leave the retention
-window. **Learn from them again** undoes the exclusion of all of them.
+An exclusion made this way lasts as long as the cycle stays in the older format.
+[Learning again from the history](#learning-again-from-the-history) brings those still in the
+recorder (10 days by default) to the current format, and IHP learns from them again. The others
+stay excluded until they leave the retention window. **Learn from them again** undoes the exclusion of all of them.
 
-### Reading days again
+## Learning again from the history
 
-If the room heated but the days have no cycle, an administrator can choose **Read these days
-again**, under the period of the cycle list. IHP reads the finished days of that period from
-the recorder, within the retention, adds the cycles that were missing and learns from them.
-The stored cycles are kept. The card then says how many cycles it found and added, and which
-days it could not read. It needs the recorder to still have these days (10 days by default).
-The button is shown when the list covers the period of the timeline.
+**Learn again from the history**, at the bottom of the card, is for administrators. IHP reads
+every day still in the recorder again (10 days by default), updates the cycles of these days,
+then its slopes and its dead time. Use it when the room heated but the card shows no cycle, or
+to bring the cycles stored in an older format up to date.
 
-## Resetting the learning
+It loses nothing: the cycles the recorder no longer has, the measured preheat arrivals and the
+cycles you excluded are kept. The history is read in the background, which can take a few
+minutes.
 
-**Reset learning**, at the bottom of the card, calls the `intelligent_heating_pilot.reset_learning`
-service after a confirmation: IHP forgets its slopes, its dead time and its stored cycles,
-then learns again from the recorder history. Cycles you excluded stay excluded.
+Tick **Also forget the rest** to start over, for example after changing a radiator: the older
+cycles and the measured arrivals are dropped too. The card says how many cycles are lost for
+good, as Home Assistant keeps nothing they could be rebuilt from. The days still in the recorder
+are learned from again. The `intelligent_heating_pilot.reset_learning` action does the same.
 
 ## Permissions
 
@@ -245,6 +245,6 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 | `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |
-| `cycles/reextract` | `entry_id`, `start_date`, `end_date` | reads past days again from the recorder and stores the cycles that were missing (at most 14 days, yesterday at the latest): how many cycles were `found` and `added`, and the `failed_days` IHP will retry by itself (administrators only) |
+| `cycles/relearn` | `entry_id`, `forget` (`false` by default) | learns again from the recorder history, in the background; `forget` first drops everything learned, as `reset_learning` does (administrators only) |
 
 A cycle is identified by its start time (`id`, ISO 8601 in UTC).

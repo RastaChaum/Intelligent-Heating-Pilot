@@ -49,6 +49,30 @@ A device-only setting is never read from the central values, even if they hold t
 - Add regression tests for every production bug that escaped existing coverage.
 - Prefer centralized fixtures and fast domain tests.
 
+## Changelog
+
+`CHANGELOG.md` says at a glance what a release brings. The details stay in the issues and
+pull requests.
+
+- **One entry per issue** (per pull request when there is no issue), whatever the number of
+  pull requests, commits or fixes behind it. A later change for the same unreleased issue
+  rewrites its entry instead of adding one.
+- **One short sentence**, about 150 characters after the title: what the user gains or what
+  no longer happens. No root cause, mechanism, internal name, command or measurement.
+- **One category** per entry (`Added`, `Changed`, `Fixed`, `Removed`): the one that matters
+  most to the user. A bug fix that ships with a recovery action goes under `Fixed`.
+- **Format:** `- **Title** (#123) – Sentence.`
+- **Only when needed:** a second short sentence if the user has to act (breaking change,
+  manual step), and `Thanks to @login for …` to credit a contributor.
+- Changes users cannot notice (CI, refactoring, tests, dependencies) have no entry, unless
+  the pull request checks require one.
+
+```markdown
+### Fixed
+
+- **No more lost heating cycles** (#352) – A failed reading is retried, and the card can learn again from the history without losing older cycles.
+```
+
 ## Pull Request Checklist
 
 - Domain boundaries are respected.

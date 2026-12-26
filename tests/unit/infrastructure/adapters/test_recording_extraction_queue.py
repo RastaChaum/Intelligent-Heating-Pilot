@@ -1453,7 +1453,6 @@ class TestDaysAreExploredOnlyOnceTheirCyclesAreStored:
         await queue.run_queue()
 
         assert explored == []
-        assert queue.unexplored_days == (FIRST, MIDDLE, LAST)
         assert await queue.get_progress() == (0, 1, False)
         # Reading the history again would not help the storage
         extract.assert_awaited_once()
@@ -1477,7 +1476,6 @@ class TestDaysAreExploredOnlyOnceTheirCyclesAreStored:
             await queue.run_queue()
 
         assert explored == [(FIRST, FIRST), (LAST, LAST)]
-        assert queue.unexplored_days == (MIDDLE,)
         assert stored.await_count == 2
         assert "[Mezzanine] 2026-11-29 to 2026-11-29 left unexplored" in caplog.text
 
@@ -1491,7 +1489,6 @@ class TestDaysAreExploredOnlyOnceTheirCyclesAreStored:
         await queue.run_queue()
 
         assert explored == [(FIRST, FIRST), (MIDDLE, MIDDLE), (LAST, LAST)]
-        assert queue.unexplored_days == ()
         assert await queue.get_progress() == (1, 1, False)
 
     @pytest.mark.asyncio
@@ -1507,7 +1504,6 @@ class TestDaysAreExploredOnlyOnceTheirCyclesAreStored:
             await queue.run_queue()
 
         assert explored == [(FIRST, LAST)]
-        assert queue.unexplored_days == ()
         extract.assert_awaited_once()
         assert "[Mezzanine] No usable history from 2026-11-28 to 2026-11-30" in caplog.text
 
