@@ -135,8 +135,8 @@ IHP can find heating cycles in more than one way. The **Cycles** switch above th
 chooses what it shows:
 
 - **Learned**: the cycles IHP stored and learns from (the default).
-- **Thresholds**: the cycles found live, on the period the timeline shows, the way IHP learns
-  today: the dead time ends at the first reading 0.2 °C above the start.
+- **Thresholds**: the cycles found live, on the period the timeline shows, with the former
+  detection: the dead time ends at the first reading 0.2 °C above the start.
 - **Rise fit**: the cycles found live by anchoring each rise on the start of the heating demand
   and fitting the dead time and the slope on the whole rise, so one noisy reading does not
   decide them. A load shedding of up to 15 minutes is left out of the heating time; a longer
@@ -156,7 +156,7 @@ Nothing is stored and learning does not change: cycles found live cannot be excl
 
 ### Choosing the mode IHP learns from
 
-The **Learned** button names the mode IHP learns from (the thresholds until you choose).
+The **Learned** button names the mode IHP learns from (the rise fit until you choose).
 The comparison also shows, for each mode, the preheats IHP drove while learning from it, its
 prediction confidence over them and their typical arrival (negative is early, positive late):
 the way to tell which mode gets your room warm on time.
