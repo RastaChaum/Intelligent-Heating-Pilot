@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-26
+
 ### Fixed
 
 - **No more lost heating cycles** (#352) – A failed reading is retried, and **Learn again from the history** replaces the card's reset, keeping older cycles.
