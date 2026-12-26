@@ -116,7 +116,7 @@ class HeatingCycle:
         abnormal_warming: Whether the room warmed far faster than in its other cycles: heat
             the heater did not make (#310). Like ``excluded``, it is not stored: it depends
             on the other cycles, so it is set whenever cycles are handed to learning.
-        warming_kept: Whether the user learns from the cycle however fast it warmed (#310).
+        kept: Whether the user learns from the cycle although IHP would leave it out (#310).
             Kept with the exclusions, not with the cycle.
         excluded: Whether the user excluded the cycle from learning (#329). It is not part
                   of the measured record and is not stored with it: exclusions are kept
@@ -144,7 +144,7 @@ class HeatingCycle:
     identification_verdict: RiseVerdict | None = None
     warming_peak: WarmingPeak | None = None
     abnormal_warming: bool = False
-    warming_kept: bool = False
+    kept: bool = False
     excluded: bool = False
 
     @property

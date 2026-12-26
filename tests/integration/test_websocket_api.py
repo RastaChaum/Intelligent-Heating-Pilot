@@ -170,7 +170,7 @@ async def test_cycles_carry_values_verdicts_and_format(
         "plateau",
     ]
     assert current["outdated_format"] is False
-    assert current["learning"] == {"used": True, "reason": "used", "can_be_kept": False}
+    assert current["learning"] == {"used": True, "reason": "used", "can_be_included": False}
     assert current["duration_minutes"] == 120.0
     # Measured after the dead time: (19.0 - 17.2) °C over 100 minutes (#245)
     assert current["heating_slope"] == pytest.approx(1.08, abs=1e-3)
@@ -239,19 +239,19 @@ async def test_set_excluded_reports_the_reason(
     assert cycles["cycles"][1]["learning"] == {
         "used": False,
         "reason": "excluded",
-        "can_be_kept": False,
+        "can_be_included": True,
     }
     stack.on_learning_changed.assert_awaited()
 
 
-async def test_learn_anyway_ignores_a_cycle_that_did_not_warm_abnormally(
+async def test_including_a_cycle_already_learned_from_changes_nothing(
     hass: HomeAssistant, stack: LearningStack, hass_ws_client: Any
 ) -> None:
     client = await hass_ws_client(hass)
 
     response = await _call(
         client,
-        type=f"{DOMAIN}/cycles/learn_anyway",
+        type=f"{DOMAIN}/cycles/include",
         entry_id=DEVICE_ID,
         start_times=["2026-11-21T05:00:00+00:00"],
     )
@@ -397,7 +397,7 @@ async def test_detect_returns_the_cycles_of_a_mode_and_every_summary(
     assert result["start_time"] == "2026-11-28T00:00:00+00:00"
     (cycle,) = result["cycles"]
     assert cycle["id"] == "2026-11-28T05:33:00+00:00"
-    assert cycle["learning"] == {"used": True, "reason": "used", "can_be_kept": False}
+    assert cycle["learning"] == {"used": True, "reason": "used", "can_be_included": False}
     assert cycle["heating_slope"] == pytest.approx(1.0, abs=0.05)
     assert cycle["fit"]["rmse"] < 0.1
     assert cycle["fit"]["r_squared"] > 0.9

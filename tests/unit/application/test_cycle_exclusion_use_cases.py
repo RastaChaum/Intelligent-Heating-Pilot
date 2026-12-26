@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -290,16 +291,16 @@ class TestAbnormalWarming:
         verdicts = [c.verdict for c in (await stack.insights.get_cycles()).cycles]
         assert verdicts[0] is CycleLearningVerdict.EXCLUDED
 
-    async def test_the_user_can_learn_from_it_anyway(self) -> None:
+    async def test_the_user_can_include_it(self) -> None:
         stack = build_learning_stack(self._bathroom())
         shower = DAY + timedelta(days=8)
 
-        assert await stack.exclusions.learn_anyway([shower]) == 1
-        assert await stack.exclusions.learn_anyway([shower]) == 0
+        assert await stack.exclusions.include([shower]) == 1
+        assert await stack.exclusions.include([shower]) == 0
 
         insight = await stack.insights.get_cycles()
         assert insight.cycles[-1].verdict is CycleLearningVerdict.USED
-        assert insight.cycles[-1].cycle.warming_kept
+        assert insight.cycles[-1].cycle.kept
         assert insight.cycles[-1].exclusion_reason is None
         assert await stack.lhs_manager.get_global_lhs() == pytest.approx(10 / 9)
         stack.on_learning_changed.assert_awaited_once()
@@ -307,7 +308,7 @@ class TestAbnormalWarming:
     async def test_excluding_a_kept_cycle_reverses_the_decision(self) -> None:
         stack = build_learning_stack(self._bathroom())
         shower = DAY + timedelta(days=8)
-        await stack.exclusions.learn_anyway([shower])
+        await stack.exclusions.include([shower])
 
         await stack.exclusions.set_excluded([shower], True)
         excluded = (await stack.insights.get_cycles()).cycles[-1].verdict
@@ -317,12 +318,46 @@ class TestAbnormalWarming:
         assert excluded is CycleLearningVerdict.EXCLUDED
         assert restored is CycleLearningVerdict.ABNORMAL_WARMING
 
-    async def test_only_a_cycle_ruled_out_by_its_warming_alone_can_be_kept(self) -> None:
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"identification_verdict": RiseVerdict.NOT_IDENTIFIABLE},
+            {"identification_verdict": RiseVerdict.DISTURBED, "disturbed": True},
+            {"identification_verdict": None, "disturbed": True},
+        ],
+    )
+    async def test_any_cycle_ihp_leaves_out_can_be_included(self, changes: dict[str, Any]) -> None:
         *usual, shower = self._bathroom()
-        bent = replace(shower, identification_verdict=RiseVerdict.NOT_IDENTIFIABLE)
-        stack = build_learning_stack([*usual, bent])
+        stack = build_learning_stack([*usual, replace(shower, **changes)])
 
-        changed = await stack.exclusions.learn_anyway([DAY, bent.start_time])
+        assert await stack.exclusions.include([shower.start_time]) == 1
 
-        assert changed == 0
+        last = (await stack.insights.get_cycles()).cycles[-1]
+        assert last.verdict is CycleLearningVerdict.USED
+        assert last.cycle.kept
+
+    async def test_including_a_usual_cycle_only_removes_its_exclusion(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        await stack.exclusions.set_excluded([DAY], True)
+
+        assert await stack.exclusions.include([DAY]) == 1
+
+        assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()
+
+    async def test_including_a_cycle_both_excluded_and_abnormal_keeps_it(self) -> None:
+        stack = build_learning_stack(self._bathroom())
+        shower = DAY + timedelta(days=8)
+        await stack.exclusions.set_excluded([shower], True)
+
+        assert await stack.exclusions.include([shower]) == 1
+
+        last = (await stack.insights.get_cycles()).cycles[-1]
+        assert last.verdict is CycleLearningVerdict.USED
+
+    async def test_a_cycle_without_a_slope_or_already_used_is_not_included(self) -> None:
+        *usual, shower = self._bathroom()
+        flat = replace(shower, end_temp=shower.start_temp, disturbed=True)
+        stack = build_learning_stack([*usual, flat])
+
+        assert await stack.exclusions.include([DAY, flat.start_time]) == 0
         assert await stack.exclusion_storage.get_exclusions(DEVICE_ID) == ()

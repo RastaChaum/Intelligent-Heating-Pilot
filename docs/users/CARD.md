@@ -134,9 +134,7 @@ abnormally fast** and is not learned from; its details give its speed and the ro
 - The check starts once the room has 8 cycles IHP can learn from.
 - Cycles you exclude do not count in what is usual for the room. If showers happen during most
   preheats, exclude those cycles by hand so that IHP can tell them apart.
-- If the cycle was a normal one, open it and choose **Learn from it anyway** (administrators).
-  IHP remembers it like an exclusion; **Exclude from learning** reverses it. The button is
-  missing when the cycle has another problem, such as no clear rise to measure.
+- If the cycle was a normal one, open it and choose **Include in learning**.
 - Heat that comes slowly, such as the sun, is not detected.
 - Cycles stored before this check have no speed: **Learn again from the history** measures them.
 
@@ -187,13 +185,19 @@ other mode to go back.
 
 ![Detection modes compared](images/card-compare-en.png)
 
-## Excluding a cycle
+## Excluding or including a cycle
 
 A shower, an oven or a window left open can make a cycle much faster or slower than your
 room really is. Open the cycle and choose **Exclude from learning**: IHP learns its slopes
-and dead time again right away, without that cycle. **Learn from it again** undoes it.
+and dead time again right away, without that cycle.
 
-An exclusion survives a restart, the daily extraction of cycles and a learning reset: IHP
+The details of a cycle that is not learned from offer **Include in learning** instead, whether
+you excluded it or IHP left it out (disturbed, no clear rise, warmed abnormally fast…). IHP
+then learns from it, and the details recall why it would have left it out. A cycle without a
+heating slope has nothing to learn, so it cannot be included. Only administrators can change
+what IHP learns from.
+
+Your choice survives a restart, the daily extraction of cycles and a learning reset: IHP
 keeps it apart from the cycles and applies it whenever it learns. If you exclude the only
 cycle of an hour, that hour uses the global slope. If no cycle is left to learn from, the
 slopes go back to their default and the dead time to the **Initial Dead Time** setting.
@@ -259,7 +263,7 @@ The card reads everything through WebSocket commands you can use too. All are pr
 | `slopes` | `entry_id` | the global slope and, for each hour, its learned slope, cycle counts and whether it is rejected |
 | `preheats` | `entry_id` | the preheat IHP is driving, if any, the measured arrivals (with the learning mode of each), the prediction confidence and `confidence_by_mode` |
 | `cycles/set_excluded` | `entry_id`, `start_times`, `excluded` | how many cycles changed (administrators only) |
-| `cycles/learn_anyway` | `entry_id`, `start_times` | how many abnormally warmed cycles are now learned from (administrators only) |
+| `cycles/include` | `entry_id`, `start_times` | how many more cycles are learned from (administrators only) |
 | `cycles/exclude_outdated` | `entry_id` | how many cycles were excluded (administrators only) |
 | `cycles/detect` | `entry_id`, `start_time`, `end_time`, `mode` | the cycles `mode` finds on the period, read live from the recorder (at most 14 days), with a summary of every mode; nothing is stored |
 | `cycles/set_learning_mode` | `entry_id`, `mode` | whether the mode changed, and the mode the device now learns from; the device relearns from the recorder (administrators only) |

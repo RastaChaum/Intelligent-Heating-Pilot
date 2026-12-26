@@ -168,18 +168,31 @@ li.row .line2 { font-size: 0.85em; color: var(--ihp-muted); margin-top: 2px; }
   flex-wrap: wrap; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--ihp-divider); }
 .more { margin-top: 8px; text-align: center; }
 dialog { border: 0; border-radius: var(--ha-dialog-border-radius, 16px); padding: 0;
-  width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
+  /* Space the system bars take: Home Assistant passes it to its app through a variable */
+  --ihp-bar-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --ihp-bar-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  inset: var(--ihp-bar-top) 0 var(--ihp-bar-bottom); margin: auto; box-sizing: border-box;
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px - var(--ihp-bar-top) - var(--ihp-bar-bottom));
+  max-height: calc(100dvh - 32px - var(--ihp-bar-top) - var(--ihp-bar-bottom));
   background: var(--card-background-color, var(--ha-card-background, #fff));
   color: var(--primary-text-color); }
+/* Only the content scrolls, so the buttons below it are always visible */
+dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+/* An app that draws under the navigation bar without giving its height: 48px, Android's bar */
+@media (pointer: coarse) {
+  dialog { --ihp-bar-bottom: max(48px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
+}
 dialog.zoom { width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: none;
-  margin: 0; border-radius: 0; }
+  inset: 0; margin: 0; border-radius: 0;
+  padding: var(--ihp-bar-top) 0 var(--ihp-bar-bottom); }
 dialog.zoom .zoom-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 4px 18px; }
 dialog.zoom .zoom-head h3 { flex: 1; margin: 0; }
 dialog.zoom .zoom-body { padding: 4px 18px 16px; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
-dialog .content { padding: 16px 18px; overflow: auto; max-height: calc(100vh - 110px); }
+dialog .content { flex: 1 1 auto; min-height: 0; padding: 16px 18px; overflow: auto; }
 dialog h3 { margin: 0 0 8px; font-size: 1.15em; font-weight: 500; }
-dialog .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+dialog .actions { flex: none; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
   padding: 10px 18px 14px; border-top: 1px solid var(--ihp-divider); }
 dl.values { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 6px 16px; margin: 12px 0 0; }

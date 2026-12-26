@@ -22,9 +22,9 @@ export const setCyclesExcluded = (hass, entryId, startTimes, excluded) =>
     excluded,
   });
 
-/** Learn from cycles left out for warming abnormally fast (#310; administrators). */
-export const learnAnyway = (hass, entryId, startTimes) =>
-  hass.callWS({ type: `${PREFIX}/cycles/learn_anyway`, entry_id: entryId, start_times: startTimes });
+/** Learn from cycles that are left out, by the user or by IHP (#310; administrators). */
+export const includeCycles = (hass, entryId, startTimes) =>
+  hass.callWS({ type: `${PREFIX}/cycles/include`, entry_id: entryId, start_times: startTimes });
 
 export const excludeOutdatedCycles = (hass, entryId) =>
   hass.callWS({ type: `${PREFIX}/cycles/exclude_outdated`, entry_id: entryId });

@@ -70,8 +70,8 @@ SET_EXCLUDED_SCHEMA: dict[Any, Any] = {
     vol.Required("start_times"): vol.All(cv.ensure_list, [cv.datetime]),
     vol.Required("excluded"): bool,
 }
-LEARN_ANYWAY_SCHEMA: dict[Any, Any] = {
-    vol.Required("type"): f"{COMMAND_PREFIX}cycles/learn_anyway",
+INCLUDE_SCHEMA: dict[Any, Any] = {
+    vol.Required("type"): f"{COMMAND_PREFIX}cycles/include",
     vol.Required(ENTRY_ID): str,
     vol.Required("start_times"): vol.All(cv.ensure_list, [cv.datetime]),
 }
@@ -113,7 +113,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_get_slopes,
         ws_get_preheats,
         ws_set_cycles_excluded,
-        ws_learn_anyway,
+        ws_include_cycles,
         ws_exclude_outdated_cycles,
         ws_detect_cycles,
         ws_set_learning_mode,
@@ -270,20 +270,20 @@ async def ws_set_cycles_excluded(
     connection.send_result(msg["id"], {"changed": changed})
 
 
-@websocket_api.websocket_command(LEARN_ANYWAY_SCHEMA)
+@websocket_api.websocket_command(INCLUDE_SCHEMA)
 @websocket_api.require_admin
 @websocket_api.async_response
 @_with_coordinator
-async def ws_learn_anyway(
+async def ws_include_cycles(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     coordinator: HeatingApplication,
 ) -> None:
-    """Learn from cycles left out for warming abnormally fast, then relearn (#310)."""
+    """Learn from cycles that are left out, then relearn (#310)."""
     assert coordinator.cycle_exclusions is not None
     start_times = [dt_util.as_utc(start_time) for start_time in msg["start_times"]]
-    changed = await coordinator.cycle_exclusions.learn_anyway(start_times)
+    changed = await coordinator.cycle_exclusions.include(start_times)
     connection.send_result(msg["id"], {"changed": changed})
 
 
@@ -461,7 +461,7 @@ def serialize_summary(summary: DetectionSummary) -> dict[str, Any]:
 
 def serialize_cycle(insight: CycleInsight) -> dict[str, Any]:
     """Translate one cycle and what learning makes of it into JSON."""
-    from ..domain.services.warming_anomaly import can_be_kept
+    from ..domain.services.learning_cycle_filter import automatic_verdict, can_be_included
 
     cycle = insight.cycle
     return {
@@ -471,9 +471,9 @@ def serialize_cycle(insight: CycleInsight) -> dict[str, Any]:
         "learning": {
             "used": insight.verdict.value == "used",
             "reason": insight.verdict.value,
-            "can_be_kept": can_be_kept(cycle),
+            "can_be_included": can_be_included(cycle),
         },
-        "warming_kept": cycle.warming_kept,
+        "kept_despite": automatic_verdict(cycle).value if cycle.kept else None,
         "excluded": cycle.excluded,
         "exclusion_reason": insight.exclusion_reason.value if insight.exclusion_reason else None,
         "outdated_format": insight.outdated_format,
