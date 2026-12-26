@@ -374,9 +374,9 @@ def then_listed_slope(rise_context: dict[str, Any], slope: float, tolerance: flo
     assert insight.cycle.avg_heating_slope == pytest.approx(slope, abs=tolerance)
 
 
-@then("IHP still learns from the thresholds")
+@then("IHP learns from the rise fit")
 def then_learning_mode(rise_context: dict[str, Any]) -> None:
-    assert rise_context["comparison"].learning_mode is CycleDetectionMode.THRESHOLDS
+    assert rise_context["comparison"].learning_mode is CycleDetectionMode.RISE_FIT
 
 
 # ---------------------------------------------------------------------------
@@ -394,11 +394,45 @@ def _detector() -> SwitchableCycleDetector:
     )
 
 
-@when("an administrator chooses to learn from the rise fit")
+async def _noop() -> None:
+    return None
+
+
+@when("a device with no chosen mode learns from that day")
+def when_learn_by_default(rise_context: dict[str, Any]) -> None:
+    start, end = _window()
+    history = rise_context["history"].build()
+    detector = _detector()
+    asyncio.run(ChooseLearningModeUseCase(DEVICE_ID, detector, _Store(), _noop).restore())
+    rise_context["learned"] = asyncio.run(
+        detector.extract_heating_cycles(DEVICE_ID, history, start, end)
+    )
+
+
+@given("a device whose administrator chose the thresholds")
+def given_chose_thresholds(rise_context: dict[str, Any]) -> None:
+    store = _Store()
+    asyncio.run(store.save(CycleDetectionMode.THRESHOLDS))
+    rise_context["mode_store"] = store
+
+
+@when("the device restarts")
+def when_restart(rise_context: dict[str, Any]) -> None:
+    use_case = ChooseLearningModeUseCase(DEVICE_ID, _detector(), rise_context["mode_store"], _noop)
+    rise_context["restored_mode"] = asyncio.run(use_case.restore())
+
+
+@then("IHP learns from the thresholds")
+def then_keeps_thresholds(rise_context: dict[str, Any]) -> None:
+    assert rise_context["restored_mode"] is CycleDetectionMode.THRESHOLDS
+
+
+@when("an administrator chooses to learn from the rise fit after choosing the thresholds")
 def when_choose_rise_fit(rise_context: dict[str, Any]) -> None:
     start, end = _window()
     history = rise_context["history"].build()
     detector, store = _detector(), _Store()
+    detector.select(CycleDetectionMode.THRESHOLDS)
 
     async def relearn() -> None:
         rise_context["learned"] = await detector.extract_heating_cycles(
