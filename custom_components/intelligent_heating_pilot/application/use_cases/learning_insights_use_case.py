@@ -23,10 +23,12 @@ from ...domain.services.learning_cycle_filter import (
     CycleLearningVerdict,
     learning_verdict,
 )
+from ...domain.services.warming_anomaly import warming_limit
 from ...domain.value_objects.contextual_lhs_by_hour import HOURS_PER_DAY
 from ...domain.value_objects.cycle_detection_mode import CycleDetectionMode
 from ...domain.value_objects.cycle_exclusion import CycleExclusion, CycleExclusionReason
 from ...domain.value_objects.heating import HeatingCycle
+from ...domain.value_objects.heating_rise import WarmingPeak
 from ...domain.value_objects.preheat_arrival import PredictionConfidence, PreheatOutcome
 from ...domain.value_objects.preheat_record import PreheatRecord
 
@@ -67,10 +69,13 @@ class CyclesInsight:
     Attributes:
         retention_days: How many days cycles are kept.
         cycles: The cycles, oldest first.
+        warming_limit_per_hour: Peak warming in °C/h above which a cycle of the room is
+            abnormal (#310), None until enough cycles tell what is usual.
     """
 
     retention_days: int
     cycles: tuple[CycleInsight, ...]
+    warming_limit_per_hour: float | None = None
 
     def count(self, verdict: CycleLearningVerdict) -> int:
         """Return how many cycles have a verdict."""
@@ -170,9 +175,14 @@ class LearningInsightsUseCase:
             )
             for cycle in cycles
         )
+        limit = warming_limit(cycles)
         _LOGGER.debug("Exiting LearningInsightsUseCase.get_cycles: %d cycles", len(insights))
         return CyclesInsight(
-            retention_days=self._heating_cycle_manager.retention_days, cycles=insights
+            retention_days=self._heating_cycle_manager.retention_days,
+            cycles=insights,
+            warming_limit_per_hour=(
+                WarmingPeak(gain=limit, sensor_step=0.0).per_hour if limit is not None else None
+            ),
         )
 
     @staticmethod

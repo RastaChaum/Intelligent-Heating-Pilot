@@ -79,6 +79,7 @@ def rise_to_cycle(
         ),
         fit=fit,
         identification_verdict=rise.verdict,
+        warming_peak=rise.warming_peak,
     )
 
 

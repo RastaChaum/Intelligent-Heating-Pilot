@@ -421,6 +421,7 @@ class HeatingApplication:
             learning_mode=lambda: self.learning_mode,
             contextual_lhs_calculator=contextual_lhs_calculator,
             exclusion_storage=exclusion_storage,
+            stored_cycles=self._heating_cycle_manager.get_stored_cycles,
         )
         self._cycle_exclusions = ManageCycleExclusionsUseCase(
             device_id=self._device_id,

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...domain.services.cycle_exclusion_policy import exclusion_key
 from ...domain.services.cycle_record_format import is_outdated_cycle_record
+from ...domain.services.warming_anomaly import can_be_kept
 from ...domain.value_objects.cycle_exclusion import CycleExclusion, CycleExclusionReason
 
 if TYPE_CHECKING:
@@ -71,6 +72,32 @@ class ManageCycleExclusionsUseCase:
         _LOGGER.info(
             "%s %d cycle(s) for device %s",
             "Excluded" if excluded else "Re-included",
+            changed,
+            self._device_id,
+        )
+        await self._relearn_if(changed)
+        return changed
+
+    async def learn_anyway(self, start_times: Iterable[datetime]) -> int:
+        """Learn from cycles left out only because they warmed abnormally fast (#310).
+
+        Any other start time is ignored.
+
+        Args:
+            start_times: Start times of the cycles, timezone-aware.
+
+        Returns:
+            How many cycles changed.
+        """
+        keys = {exclusion_key(start_time) for start_time in start_times}
+        kept = [
+            CycleExclusion(key, CycleExclusionReason.KEPT)
+            for cycle in await self._heating_cycle_manager.get_stored_cycles()
+            if (key := exclusion_key(cycle.start_time)) in keys and can_be_kept(cycle)
+        ]
+        changed = await self._exclusion_storage.add_exclusions(self._device_id, kept)
+        _LOGGER.info(
+            "Learning anyway from %d abnormally warmed cycle(s) for device %s",
             changed,
             self._device_id,
         )

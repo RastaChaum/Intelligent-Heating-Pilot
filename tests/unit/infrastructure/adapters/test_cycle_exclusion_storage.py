@@ -73,6 +73,13 @@ async def test_same_cycle_in_another_timezone_is_one_exclusion() -> None:
     assert len(await storage.get_exclusions(DEVICE)) == 1
 
 
+async def test_a_kept_cycle_survives_a_restart() -> None:
+    kept = CycleExclusion(START, CycleExclusionReason.KEPT)
+    await _storage().add_exclusions(DEVICE, [kept])
+
+    assert await _storage().get_exclusions(DEVICE) == (kept,)
+
+
 async def test_adding_again_with_another_reason_replaces_it() -> None:
     storage = _storage()
     await storage.add_exclusions(

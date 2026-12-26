@@ -14,6 +14,7 @@ import {
   getCycles,
   getPreheats,
   getSlopes,
+  learnAnyway,
   listInstances,
   relearn,
   setCyclesExcluded,
@@ -475,6 +476,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       source: () => this._setSource(target.dataset.source),
       "close-dialog": () => target.closest("dialog").close(),
       exclude: () => this._toggleCycles([target.dataset.id], true),
+      "learn-anyway": () => this._learnAnyway(target.dataset.id),
       include: () => this._toggleCycles([target.dataset.id], false),
       "exclude-outdated": () => this._excludeOutdated(),
       "include-outdated": () => this._includeOutdated(),
@@ -596,6 +598,15 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         changed
           ? t(excluded ? "toast.excluded" : "toast.included", { count: changed })
           : t("toast.nothing"),
+    );
+  }
+
+  /** Learn from a cycle left out for warming abnormally fast (#310). */
+  _learnAnyway(id) {
+    const t = this._t;
+    return this._runAction(
+      () => learnAnyway(this._hass, this._instance.entry_id, [id]),
+      ({ changed }) => (changed ? t("toast.included", { count: changed }) : t("toast.nothing")),
     );
   }
 
@@ -1191,25 +1202,22 @@ class IntelligentHeatingPilotCard extends HTMLElement {
   /** What the cycle list covers (period shown, an hour of day, everything) and how to change it. */
   _renderScope(scope, count, live = false) {
     const t = this._t;
-    const timeline = this._config.show_timeline;
-    let text;
-    const actions = [];
-    if (live && scope.kind === "period") {
-      text = t("scope.detected", { period: this._periodLabel(this._period()), count });
-    } else if (scope.kind === "hour") {
-      text = t("scope.hour", { hour: fmtHour(scope.hour, this._lang), count });
-      actions.push(timeline ? ["period", "scope.clear_hour"] : ["all", "scope.show_all"]);
-    } else if (scope.kind === "period") {
-      text = t("scope.period", { period: this._periodLabel(this._period()), count });
-      actions.push(["all", "scope.show_all"]);
-    } else {
-      text = t("scope.all", { count });
-      if (timeline) actions.push(["period", "scope.show_period"]);
-    }
-    const buttons = actions
-      .map(([kind, label]) => `<button class="link" data-action="scope" data-scope="${kind}">${esc(t(label))}</button>`)
+    const period = this._periodLabel(this._period());
+    const texts = {
+      period: () => t(live ? "scope.detected" : "scope.period", { period, count }),
+      hour: () => t("scope.hour", { hour: fmtHour(scope.hour, this._lang), count }),
+      all: () => t("scope.all", { count }),
+    };
+    // A live detection only covers the period shown: there is no history to switch to
+    const kinds = live ? [] : this._config.show_timeline ? ["period", "all"] : scope.kind === "hour" ? ["all"] : [];
+    const buttons = kinds
+      .map(
+        (kind) =>
+          `<button data-action="scope" data-scope="${kind}" aria-pressed="${kind === scope.kind}">${esc(t(`scope.show_${kind}`))}</button>`,
+      )
       .join("");
-    return `<div class="scope${scope.kind === "hour" ? " hour" : ""}"><span>${esc(text)}</span>${buttons}</div>`;
+    const choice = buttons ? `<div class="segmented">${buttons}</div>` : "";
+    return `<div class="scope${scope.kind === "hour" ? " hour" : ""}">${choice}<span>${esc(texts[scope.kind]())}</span></div>`;
   }
 
   _missingText(fields) {
@@ -1336,6 +1344,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ["field.hour", fmtHour(cycle.contextual_hour, lang)],
       ["field.hour_slope", hour && Number.isFinite(hour.learned_lhs) ? fmtSlope(hour.learned_lhs, lang) : `${t("legend.global")} (${fmtSlope(this._data.slopes?.global_lhs, lang)})`],
       ["field.learning", t(`reason.${cycle.learning.reason}`)],
+      ...this._peakValues(cycle.warming_peak),
       ...this._fitValues(cycle.fit),
     ]
       .map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`)
@@ -1352,6 +1361,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
     const notes = [t(`details.explain.${cycle.learning.reason}`, { hour: fmtHour(cycle.contextual_hour, lang) })];
     if (outdated) notes.push(t("details.outdated", { fields: this._missingText(cycle.missing_information) }));
     if (cycle.exclusion_reason === "outdated_format") notes.push(t("details.excluded_outdated"));
+    if (cycle.warming_kept && !cycle.excluded) notes.push(t("details.warming_kept"));
     const live = this._dialog.source && this._dialog.source !== "stored";
     if (live) notes.push(t("details.detected_live", { mode: t(`mode.${this._dialog.source}`) }));
     const toggle = live
@@ -1360,7 +1370,7 @@ class IntelligentHeatingPilotCard extends HTMLElement {
       ? `<span class="muted small">${esc(t("msg.admin_only"))}</span>`
       : cycle.excluded
         ? `<button class="action" data-action="include" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.include"))}</button>`
-        : `<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
+        : `${cycle.learning.can_be_kept ? `<button class="action primary" data-action="learn-anyway" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.learn_anyway"))}</button>` : ""}<button class="action danger" data-action="exclude" data-id="${esc(cycle.id)}"${this._busy ? " disabled" : ""}>${esc(t("action.exclude"))}</button>`;
     this._details.innerHTML = `<div class="content">
         <h3>${esc(t("details.title", { date: fmtDateTime(cycle.start_time, lang, tz) }))}</h3>
         ${this._chartBox("curve", curve)}
@@ -1370,6 +1380,16 @@ class IntelligentHeatingPilotCard extends HTMLElement {
         <dl class="values">${values}</dl></div>
       <div class="actions">${toggle}
         <button class="action" data-action="close-dialog">${esc(t("action.close"))}</button></div>`;
+  }
+
+  /** The fastest warming of a cycle, and the room's limit once enough cycles set one (#310). */
+  _peakValues(peak) {
+    if (!Number.isFinite(peak)) return [];
+    const limit = this._data.cycles?.warming_limit;
+    return [
+      ["field.warming_peak", fmtSlope(peak, this._lang)],
+      ["field.warming_limit", Number.isFinite(limit) ? fmtSlope(limit, this._lang) : this._t("value.warming_limit_unknown")],
+    ];
   }
 
   /** Quality of the model fitted on the rise of a cycle detected from it (#351). */

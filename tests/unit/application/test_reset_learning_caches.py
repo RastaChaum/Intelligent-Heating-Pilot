@@ -40,6 +40,7 @@ from custom_components.intelligent_heating_pilot.domain.value_objects.relearn_sc
 from custom_components.intelligent_heating_pilot.heating_application import (
     HeatingApplication,
 )
+from tests.unit.domain.fixtures import create_test_heating_cycle
 
 DEVICE_ID = "climate.test_vtherm"
 STALE_GLOBAL_LHS = 3.5
@@ -157,7 +158,8 @@ class TestRelearningAfterPruneDoesNotOutliveReset:
         """A manager whose refresh prunes and finds cycles left to relearn from."""
         storage = heating_cycle_manager_with_cache._heating_cycle_storage
         storage.prune_old_cycles = AsyncMock(return_value=True)
-        storage.get_cache_data = AsyncMock(return_value=Mock(cycles=[Mock()]))
+        cycle = create_test_heating_cycle("climate.test_vtherm", datetime(2025, 2, 3, 6, 0))
+        storage.get_cache_data = AsyncMock(return_value=Mock(cycles=[cycle]))
         heating_cycle_manager_with_cache._persist_learned_dead_time = AsyncMock()
         heating_cycle_manager_with_cache._find_missing_date_ranges = AsyncMock(return_value=[])
         return heating_cycle_manager_with_cache
